@@ -30,7 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import br.com.berzerk.coletor.api.MeDto
 import br.com.berzerk.coletor.api.mensagemCurta
+import br.com.berzerk.coletor.auth.FluxoAcesso
 import br.com.berzerk.coletor.auth.OperadorEstado
+import br.com.berzerk.coletor.auth.SessaoRostoEstado
 import br.com.berzerk.coletor.auth.SessaoEstado
 import br.com.berzerk.coletor.core.Config
 import br.com.berzerk.coletor.core.Graph
@@ -62,6 +64,12 @@ object MeCache {
     private var chave: String? = null
     private var me: MeDto? = null
 
+    /** Outra pessoa assumiu o aparelho: nada do usuário anterior fica. */
+    fun limpar() {
+        chave = null
+        me = null
+    }
+
     fun valor(chaveAtual: String?): MeDto? = me.takeIf { chave == chaveAtual && chaveAtual != null }
 
     fun guardar(chaveAtual: String?, valor: MeDto) {
@@ -77,19 +85,34 @@ fun HomeScreen(irRecebimento: () -> Unit, irRevisao: () -> Unit, irInventario: (
     val rfid by RfidReader.estado.collectAsState()
     val sync by Graph.itag.status.collectAsState()
     val operador by Graph.operador.estado.collectAsState()
+    val fluxo by Graph.modo.fluxo.collectAsState()
+    val rosto by Graph.sessaoRosto.estado.collectAsState()
     val ativo = operador as? OperadorEstado.Ativo
-    val chave = ativo?.let { "${it.id}:${it.expiraEm}" }
+    val dadosRosto = when (val r = rosto) {
+        is SessaoRostoEstado.Ativa -> r.dados
+        is SessaoRostoEstado.Bloqueada -> r.dados // bloqueada: a Home segue por baixo da tela de bloqueio, com o mesmo usuário
+        SessaoRostoEstado.Nenhuma -> null
+    }
+    val porRosto = fluxo == FluxoAcesso.ROSTO
+    // Chave do `MeCache`: quem está operando. Na sessão por rosto, usuário + geração (outro rosto = outra chave).
+    val geracaoRosto by Graph.sessaoRosto.geracao.collectAsState()
+    val chave = if (porRosto) dadosRosto?.let { "${it.usuario.id}:$geracaoRosto" } else ativo?.let { "${it.id}:${it.expiraEm}" }
     var me by remember(chave) { mutableStateOf(MeCache.valor(chave)) }
     var erroMe by remember(chave) { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(sessao, chave) {
-        if (sessao is SessaoEstado.Logado && ativo != null && me == null) {
+    LaunchedEffect(sessao, chave, rosto is SessaoRostoEstado.Ativa) {
+        val autenticado = if (porRosto) rosto is SessaoRostoEstado.Ativa else sessao is SessaoEstado.Logado && ativo != null
+        if (autenticado && me == null) {
             runCatching { Graph.api.me() }
                 .onSuccess { me = it; MeCache.guardar(chave, it); erroMe = null }
                 .onFailure { erroMe = it.mensagemCurta() }
         }
     }
-    val email = ativo?.username?.takeIf { it.isNotBlank() } ?: me?.rotulo ?: ativo?.nome?.takeIf { it.isNotBlank() } ?: "—"
+    val email = if (porRosto) {
+        me?.rotulo ?: dadosRosto?.usuario?.nome?.takeIf { it.isNotBlank() } ?: "—"
+    } else {
+        ativo?.username?.takeIf { it.isNotBlank() } ?: me?.rotulo ?: ativo?.nome?.takeIf { it.isNotBlank() } ?: "—"
+    }
     val podeConferir = me?.let { it.tem(Config.PERMISSAO_CONFERIR) || it.tem(Config.PERMISSAO_OPERATE) }
 
     Column(Modifier.fillMaxSize()) {
@@ -130,7 +153,11 @@ fun HomeScreen(irRecebimento: () -> Unit, irRevisao: () -> Unit, irInventario: (
             MenuItem("03", "Recebimento", "Conferir lotes no galpão e confirmar no Nexus", habilitado = podeConferir != false, onClick = irRecebimento)
             MenuItem("04", "Impressão", "Etiquetas por produto e tamanho", habilitado = true, onClick = irImpressao)
             Spacer(Modifier.height(4.dp))
-            BotaoGrande("Trocar operador", onClick = { Graph.operador.encerrar() }, contorno = true)
+            BotaoGrande(
+                "Trocar operador",
+                onClick = { if (porRosto) Graph.sairDaSessaoRosto() else Graph.operador.encerrar() },
+                contorno = true,
+            )
             Text("Versão ${Config.versao}", style = MaterialTheme.typography.bodySmall, color = TextoFraco)
         }
     }

@@ -113,6 +113,38 @@ interface NexusApi {
     @DELETE("android/operador/sessao")
     suspend fun encerrarSessaoOperador(@Header(Config.OPERADOR_HEADER) token: String): Response<Unit>
 
+    // --- login por rosto (aparelho pareado; `docs/auth-rosto.md` do Nexus). As rotas SEM_AUTH levam só a assinatura do aparelho ---
+    @Headers("$SEM_AUTH: 1")
+    @POST("dispositivos/registrar")
+    suspend fun registrarDispositivo(@Body body: RegistrarDispositivoBody): RegistrarDispositivoResponse
+
+    @Headers("$SEM_AUTH: 1")
+    @POST("auth/rosto/liveness")
+    suspend fun abrirLiveness(@Body body: LivenessBody): LivenessResponse
+
+    @Headers("$SEM_AUTH: 1")
+    @POST("auth/rosto/identificar")
+    suspend fun identificarRosto(@Body body: LivenessSessaoBody): SessaoRostoResponse
+
+    /** Heartbeat (204). */
+    @POST("auth/rosto/atividade")
+    suspend fun atividadeRosto(): Response<Unit>
+
+    @POST("auth/rosto/desbloquear")
+    suspend fun desbloquearRosto(@Body body: LivenessSessaoBody): DesbloquearResponse
+
+    /** Revoga a sessão do Bearer passado (explícito: o app já limpou a sessão local). */
+    @POST("auth/rosto/sair")
+    suspend fun sairRosto(@Header("Authorization") bearer: String): Response<Unit>
+
+    @Headers("$SEM_AUTH: 1")
+    @GET("auth/rosto/usuarios")
+    suspend fun usuariosParaLiberar(@Query("busca") busca: String): UsuariosParaLiberarResponse
+
+    @Headers("$SEM_AUTH: 1")
+    @POST("auth/rosto/liberar")
+    suspend fun liberarRosto(@Body body: LiberarBody): LiberarResponse
+
     // --- atualização (pública) ---
     @Headers("$SEM_AUTH: 1")
     @GET("android/release")

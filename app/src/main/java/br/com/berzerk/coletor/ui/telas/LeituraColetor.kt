@@ -30,7 +30,7 @@ import br.com.berzerk.coletor.data.MARGENS_PCT_LOJA
 import br.com.berzerk.coletor.data.MARGEM_PCT_LOJA
 import br.com.berzerk.coletor.data.montarConsultaLoja
 import br.com.berzerk.coletor.data.montarSubstituirLoja
-import androidx.compose.material3.AlertDialog
+import br.com.berzerk.coletor.ui.comum.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme

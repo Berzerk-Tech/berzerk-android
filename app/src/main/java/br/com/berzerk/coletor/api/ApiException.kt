@@ -72,8 +72,17 @@ class OperadorSessaoInvalidaErro(corpo: String?, url: String) : ApiException(403
 /** Texto curto pra tela, a partir de qualquer erro de rede/API. */
 fun Throwable.mensagemCurta(): String = when (this) {
     is ApiException -> mensagem ?: when (status) {
-        401 -> "Sessão expirada. Entre de novo."
-        403 -> if (this is OperadorSessaoInvalidaErro) "Sessão do operador expirou. Identifique-se de novo." else "Sem permissão (${codigo ?: "403"})."
+        401 -> when (codigo) {
+            RostoCodigos.SESSAO_INVALIDA -> "Sessão expirada. Identifique-se de novo."
+            RostoCodigos.SESSAO_BLOQUEADA -> "Sessão bloqueada por ausência. Desbloqueie com o rosto."
+            RostoCodigos.DISPOSITIVO_NAO_AUTORIZADO -> mensagemDispositivo(corpoJson?.get("motivo")?.jsonPrimitive?.content)
+            else -> "Sessão expirada. Entre de novo."
+        }
+        403 -> when {
+            this is OperadorSessaoInvalidaErro -> "Sessão do operador expirou. Identifique-se de novo."
+            codigo == RostoCodigos.FORA_DO_ESCOPO -> "Esta função não está liberada neste aparelho."
+            else -> "Sem permissão (${codigo ?: "403"})."
+        }
         409 -> when (codigo) {
             CodigoErro.PASTA_NOME_EM_USO -> "Já existe uma pasta aberta com esse nome."
             CodigoErro.SESSAO_ABERTA_EXISTENTE -> "O Nexus ainda só aceita uma pasta aberta por vez."

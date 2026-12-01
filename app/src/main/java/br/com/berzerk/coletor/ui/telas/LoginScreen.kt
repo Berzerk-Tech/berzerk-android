@@ -20,7 +20,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +54,7 @@ import kotlinx.coroutines.launch
  * botão "Entrar com @berzerk").
  */
 @Composable
-fun LoginScreen(aoEntrar: () -> Unit) {
+fun LoginScreen(aoEntrar: () -> Unit, irRegistrar: () -> Unit) {
     val escopo = rememberCoroutineScope()
     var carregando by remember { mutableStateOf(false) }
     var erro by remember { mutableStateOf<String?>(null) }
@@ -113,6 +115,13 @@ fun LoginScreen(aoEntrar: () -> Unit) {
                 Text(erro!!, style = MaterialTheme.typography.bodySmall, color = Destrutivo)
             }
             Spacer(Modifier.weight(1f))
+            // Pareando o aparelho o login passa a ser pelo rosto; sem parear, nada muda.
+            val registrado by Graph.registro.info.collectAsState()
+            if (registrado == null) {
+                TextButton(onClick = irRegistrar, enabled = !carregando) {
+                    Text("Registrar este aparelho", color = TextoFraco, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             HorizontalDivider(color = Borda)
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
