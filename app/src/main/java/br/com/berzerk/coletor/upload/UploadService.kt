@@ -37,6 +37,9 @@ sealed interface EstadoEnvio {
     data class Concluido(val pasta: String) : EstadoEnvio
 }
 
+/** Texto do `x-coletor-modelo` (e do `modelo` do registro do aparelho no login por rosto). */
+fun modeloDoAparelho(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim().replace(Regex("[^\\x20-\\x7E]"), "").take(80).ifBlank { "Android" }
+
 /** Pasta (sessão de contagem) escolhida no SALVAR. */
 data class PastaAlvo(val id: String, val nome: String)
 
@@ -83,7 +86,7 @@ class UploadService(
         val id = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)?.takeIf { it.isNotBlank() } ?: "sem-id"
         "android-$id".replace(Regex("[^A-Za-z0-9._:-]"), "")
     }
-    val modelo: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim().replace(Regex("[^\\x20-\\x7E]"), "").take(80).ifBlank { "Android" }
+    val modelo: String = modeloDoAparelho()
 
     private val repo = RoomRepoLeituras(dao)
     private val fila = FilaEnvio(repo, ::enviarBloco)

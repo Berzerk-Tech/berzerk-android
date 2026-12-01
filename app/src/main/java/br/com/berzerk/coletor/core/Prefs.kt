@@ -4,6 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import br.com.berzerk.coletor.auth.ArmazemSessaoRosto
+import br.com.berzerk.coletor.auth.DadosSessaoRosto
+import br.com.berzerk.coletor.auth.SessaoRostoSalva
+import br.com.berzerk.coletor.auth.UsuarioRosto
+import br.com.berzerk.coletor.dispositivo.ArmazemDispositivo
+import br.com.berzerk.coletor.dispositivo.DispositivoInfo
 import br.com.berzerk.coletor.rfid.AjustesUrovo
 import br.com.berzerk.coletor.rfid.AjustesZebra
 import br.com.berzerk.coletor.rfid.TipoLeitor
@@ -216,7 +222,90 @@ class Prefs(context: Context) {
         prefs.edit().putLong(K_OP_ATIVIDADE, epochMs).apply()
     }
 
+    /** Aparelho pareado no Nexus (login por rosto). Id, tipo e nome não são segredo; a chave privada fica no Keystore. */
+    val armazemDispositivo = object : ArmazemDispositivo {
+        override fun ler(): DispositivoInfo? {
+            val id = prefs.getString(K_DISP_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+            return DispositivoInfo(id, prefs.getString(K_DISP_TIPO, "") ?: "", prefs.getString(K_DISP_NOME, "") ?: "")
+        }
+
+        override fun salvar(info: DispositivoInfo) {
+            prefs.edit().putString(K_DISP_ID, info.id).putString(K_DISP_TIPO, info.tipo).putString(K_DISP_NOME, info.nome).apply()
+        }
+
+        override fun limpar() {
+            prefs.edit().remove(K_DISP_ID).remove(K_DISP_TIPO).remove(K_DISP_NOME).apply()
+        }
+    }
+
+    /** Qual alias do Keystore guarda a chave do aparelho (há dois, alternados no registro). */
+    val armazemAlias = object : br.com.berzerk.coletor.dispositivo.ArmazemAlias {
+        override fun ler(): String? = prefs.getString(K_DISP_ALIAS, null)
+        override fun gravar(alias: String?) {
+            prefs.edit().apply { if (alias == null) remove(K_DISP_ALIAS) else putString(K_DISP_ALIAS, alias) }.apply()
+        }
+    }
+
+    /** Deslocamento `hora do Nexus − hora do aparelho` (ms), pra assinar com o relógio certo mesmo com o aparelho desajustado. */
+    var relogioDeslocamentoMs: Long
+        get() = prefs.getLong(K_RELOGIO_DESLOC, 0L)
+        set(v) = prefs.edit().putLong(K_RELOGIO_DESLOC, v).apply()
+
+    /** Sessão por rosto (`bzr_…`): token e dados só aqui (cifrado), nunca em log. */
+    val armazemSessaoRosto = object : ArmazemSessaoRosto {
+        override fun ler(): SessaoRostoSalva? {
+            val token = prefs.getString(K_SR_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+            val inatividade = prefs.getInt(K_SR_INATIVIDADE, -1).takeIf { it >= 0 }
+            return SessaoRostoSalva(
+                token = token,
+                dados = DadosSessaoRosto(
+                    usuario = UsuarioRosto(prefs.getString(K_SR_USUARIO_ID, "") ?: "", prefs.getString(K_SR_USUARIO_NOME, "") ?: ""),
+                    expiraEm = prefs.getLong(K_SR_EXPIRA, 0L),
+                    inatividadeMinutos = inatividade,
+                    tipoDispositivo = prefs.getString(K_SR_TIPO, "") ?: "",
+                ),
+                ultimaAtividade = prefs.getLong(K_SR_ATIVIDADE, 0L),
+                bloqueada = prefs.getBoolean(K_SR_BLOQUEADA, false),
+            )
+        }
+
+        override fun salvar(s: SessaoRostoSalva) {
+            prefs.edit()
+                .putString(K_SR_TOKEN, s.token)
+                .putString(K_SR_USUARIO_ID, s.dados.usuario.id)
+                .putString(K_SR_USUARIO_NOME, s.dados.usuario.nome)
+                .putLong(K_SR_EXPIRA, s.dados.expiraEm)
+                .putInt(K_SR_INATIVIDADE, s.dados.inatividadeMinutos ?: -1)
+                .putString(K_SR_TIPO, s.dados.tipoDispositivo)
+                .putLong(K_SR_ATIVIDADE, s.ultimaAtividade)
+                .putBoolean(K_SR_BLOQUEADA, s.bloqueada)
+                .apply()
+        }
+
+        override fun atualizarAtividade(epochMs: Long) {
+            prefs.edit().putLong(K_SR_ATIVIDADE, epochMs).apply()
+        }
+
+        override fun limpar() {
+            prefs.edit().remove(K_SR_TOKEN).remove(K_SR_USUARIO_ID).remove(K_SR_USUARIO_NOME).remove(K_SR_EXPIRA)
+                .remove(K_SR_INATIVIDADE).remove(K_SR_TIPO).remove(K_SR_ATIVIDADE).remove(K_SR_BLOQUEADA).apply()
+        }
+    }
+
     companion object {
+        private const val K_DISP_ID = "dispositivo_id"
+        private const val K_DISP_ALIAS = "dispositivo_alias_keystore"
+        private const val K_DISP_TIPO = "dispositivo_tipo"
+        private const val K_DISP_NOME = "dispositivo_nome"
+        private const val K_RELOGIO_DESLOC = "relogio_deslocamento_ms"
+        private const val K_SR_TOKEN = "sessao_rosto_token"
+        private const val K_SR_USUARIO_ID = "sessao_rosto_usuario_id"
+        private const val K_SR_USUARIO_NOME = "sessao_rosto_usuario_nome"
+        private const val K_SR_EXPIRA = "sessao_rosto_expira_em"
+        private const val K_SR_INATIVIDADE = "sessao_rosto_inatividade_min"
+        private const val K_SR_TIPO = "sessao_rosto_tipo_dispositivo"
+        private const val K_SR_ATIVIDADE = "sessao_rosto_ultima_atividade"
+        private const val K_SR_BLOQUEADA = "sessao_rosto_bloqueada"
         private const val K_OP_TOKEN = "operador_token"
         private const val K_OP_EXPIRA = "operador_expira_em"
         private const val K_OP_ID = "operador_id"

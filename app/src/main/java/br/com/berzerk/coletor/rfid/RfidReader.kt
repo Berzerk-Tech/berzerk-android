@@ -126,11 +126,14 @@ object RfidReader : EventosRfid {
 
     /** Gatilho físico (só `true`) ou botão LER/PARAR da tela. Ligar com a leitura já ligada é no-op. */
     fun gatilho(apertado: Boolean) {
+        if (apertado) Graph.registrarAtividade() // o APERTO do gatilho (qualquer leitor) conta como atividade; ler tag, não
         gatilhoApertado = apertado
         if (apertado) comecar() else parar()
     }
 
     fun comecar(): Boolean {
+        // Sessão por rosto bloqueada por ausência: ninguém lê em nome de ninguém.
+        if (Graph.sessaoRosto.bloqueada) return false
         val d = driver ?: return false
         if (_estado.value is RfidEstado.Lendo) return true
         if (_estado.value !is RfidEstado.Pronto) return false
@@ -171,6 +174,9 @@ object RfidReader : EventosRfid {
 
     override fun leitura(origem: LeitorRfid, epc: String, rssi: Int) {
         if (origem !== driver) return
+        // Tela bloqueada: leitura que ainda chegar é descartada (não entra na lista de ninguém).
+        if (Graph.sessaoRosto.bloqueada) return
+        // Leitura de tag NÃO é atividade (coletor largado lendo uma arara manteria a sessão viva): só toque, tecla e o aperto do gatilho.
         _leituras.tryEmit(Leitura(epc, rssi))
     }
 

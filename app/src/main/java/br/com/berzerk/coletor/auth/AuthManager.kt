@@ -37,7 +37,7 @@ sealed interface SessaoEstado {
  * silêncio 5 min antes de vencer, como o `session-refresh.ts` do web. Tudo
  * guardado em `Prefs` (cifrado); nunca em log.
  */
-class AuthManager(context: Context, private val prefs: Prefs) {
+class AuthManager(context: Context, private val prefs: Prefs) : br.com.berzerk.coletor.api.CognitoFonte {
     private val appContext = context.applicationContext
     private val service = AuthorizationService(appContext)
     private val config = AuthorizationServiceConfiguration(
@@ -79,7 +79,7 @@ class AuthManager(context: Context, private val prefs: Prefs) {
     }
 
     /** Id token válido por mais de 5 min, renovando se preciso. `null` = sem sessão. */
-    suspend fun idTokenValido(): String? {
+    override suspend fun idTokenValido(): String? {
         val atual = state.idToken ?: return null
         val exp = expDe(atual) ?: return atual
         val agora = System.currentTimeMillis() / 1000
@@ -87,7 +87,7 @@ class AuthManager(context: Context, private val prefs: Prefs) {
     }
 
     /** Renova pelo refresh token. Recusa definitiva (400 `invalid_grant`) encerra a sessão. */
-    suspend fun renovar(): String? = lock.withLock {
+    override suspend fun renovar(): String? = lock.withLock {
         val req: TokenRequest = runCatching { state.createTokenRefreshRequest() }.getOrElse { return null }
         val (resp, ex) = executar(req)
         if (resp?.idToken != null) {

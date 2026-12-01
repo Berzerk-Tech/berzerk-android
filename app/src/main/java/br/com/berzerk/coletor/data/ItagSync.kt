@@ -67,6 +67,8 @@ class ItagSync(
     private val httpExterno: OkHttpClient,
     private val scope: CoroutineScope,
     private val cacheDir: File,
+    /** Há credencial pra falar com o Nexus agora (login por rosto: sem sessão `bzr_` não há). Sem ela a base espera. */
+    private val podeSincronizar: () -> Boolean = { true },
 ) {
     private val dao = db.epcs()
     private val _status = MutableStateFlow(SyncStatus())
@@ -129,7 +131,7 @@ class ItagSync(
      * rede, por exemplo) em menos de [AUTO_INTERVALO_MS].
      */
     fun atualizarSeVelha() {
-        if (job?.isActive == true || pausadaPeloOperador) return
+        if (job?.isActive == true || pausadaPeloOperador || !podeSincronizar()) return
         val agora = System.currentTimeMillis()
         if (agora - ultimaTentativaAuto < AUTO_INTERVALO_MS) return
         ultimaTentativaAuto = agora
@@ -178,7 +180,7 @@ class ItagSync(
      * inteira numa transação. Pula se já rodando ou se a última foi há menos de 24 h (salvo `forcar`).
      */
     fun atualizarImagens(forcar: Boolean = false) {
-        if (jobImagens?.isActive == true) return
+        if (jobImagens?.isActive == true || !podeSincronizar()) return
         jobImagens = scope.launch(Dispatchers.IO) { executarImagens(forcar) }
     }
 

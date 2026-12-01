@@ -99,6 +99,14 @@ class FilaEnvioTest {
     }
 
     @Test
+    fun `401 de sessao por rosto bloqueada ou invalida e tentar depois e nao descarta`() {
+        assertTrue(classificarFalha(ApiException(401, "sessao_rosto_bloqueada", null, "u")) is ResultadoEnvio.SemRede)
+        assertTrue(classificarFalha(ApiException(401, "sessao_rosto_invalida", null, "u")) is ResultadoEnvio.SemRede)
+        // O 401 comum (fluxo antigo) segue rejeitado.
+        assertTrue(classificarFalha(ApiException(401, "invalid_token", null, "u")) is ResultadoEnvio.Rejeitado)
+    }
+
+    @Test
     fun `resposta nao JSON e retentavel e JSON ilegivel conta como aceito`() {
         assertTrue(runCatching { interpretarResposta("text/html", "<html>login</html>") }.exceptionOrNull() is RespostaNaoJsonException)
         assertTrue(classificarFalha(RespostaNaoJsonException()) is ResultadoEnvio.SemRede)

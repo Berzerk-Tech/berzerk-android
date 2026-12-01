@@ -23,6 +23,38 @@ que lia o Supabase do legado.
 Gatilho físico: keycodes 523 (gatilho) e 515 (PTT), mais 520–522 (teclas laterais). Apertar só **liga** a leitura; soltar não desliga. Parar é só pelo botão PARAR da tela (desde a 0.3.14). A tela nunca apaga com o app na frente (`FLAG_KEEP_SCREEN_ON`).
 O botão ▶ da tela faz o mesmo.
 
+## Login por rosto (aparelho pareado, Fase 1)
+
+Contrato e regras do servidor: `docs/auth-rosto.md` do Nexus. **Parear o aparelho é o que liga o fluxo novo
+NAQUELE aparelho**; sem parear, tudo segue como antes (conta do aparelho + "pisque").
+
+- **Parear.** Tela de login ("Registrar este aparelho") ou Configurações → Login por rosto. O admin gera um código de
+  8 caracteres em Nexus → Administração → Dispositivos (vale 10 min, uso único). O app cria um par EC P-256 no
+  AndroidKeyStore (StrongBox se houver, senão TEE; sem exigir autenticação do usuário; a privada nunca sai) e manda só a
+  pública (SPKI DER base64) em `POST dispositivos/registrar`. Não existe "desregistrar" no app: revoga-se no Nexus.
+- **Assinatura.** `AssinaturaInterceptor` (depois do `errosInterceptor`) assina `"<MÉTODO>\n<path com /api e ?query>\n<ts>\n<sha256
+  hex do corpo se JSON, senão vazio>"` (ECDSA P-256/SHA-256, DER, base64) nos headers `x-berzerk-dispositivo*`, quando
+  há Bearer `bzr_` ou a rota é `auth/rosto/{liveness,identificar,usuarios,liberar}`. O relógio é o do Nexus (deslocamento
+  pelo header `Date`, guardado em `Prefs`); 401 `dispositivo_nao_autorizado` `relogio` repete UMA vez. `revogado`/`desconhecido`
+  apagam o registro local e voltam ao fluxo antigo com aviso. Os 3 headers saem redigidos do log.
+- **Entrar.** Tela de rosto → "Entrar com o rosto" (só ao tocar: cada tentativa abre uma sessão no Rekognition e custa) →
+  `auth/rosto/liveness` → componente oficial `FaceLivenessDetector` do Amplify com credenciais STS do Nexus (provider
+  próprio, sem Cognito Identity Pool nem `Amplify.configure`) → `auth/rosto/identificar` → sessão `bzr_` (`SessaoRosto`,
+  persistida cifrada). Com ela o Bearer é o `bzr_` (nada de Cognito nem `x-berzerk-operador`). 409 `auth_rosto_desligado`
+  (trava do Nexus) = fluxo antigo até o processo morrer, sem reabrir prova de vida. "Entrar com a conta do aparelho" faz o
+  mesmo por vontade da pessoa.
+- **Ausência.** Limite = `inatividadeMinutos` do servidor. Toque, tecla, gatilho e leitura RFID contam como atividade;
+  heartbeat `auth/rosto/atividade` no máx. 1x/min. Estourou (ou 401 `sessao_rosto_bloqueada`): `BloqueioTela` POR CIMA do
+  app, sem tocar na pilha de navegação nem nos ViewModels, com leitura parada e gatilho ignorado. "Desbloquear com o rosto"
+  (`desbloquear`): mesmo rosto volta onde estava; outro rosto reinicia na Home (limpa `MeCache`). "Sair" revoga e volta
+  pro rosto. 401 `sessao_rosto_invalida` limpa a sessão; 403 `sessao_rosto_fora_do_escopo` é erro normal de tela.
+  O envio de leituras trata 401 de sessão bloqueada/inválida como "tentar depois" (nada é descartado).
+- **Contingência.** "Rosto não reconhecido? Liberar com supervisor": busca a pessoa (`auth/rosto/usuarios`), motivo
+  (3 a 300) e prova de vida do SUPERVISOR (`liberar`) → sessão em nome da pessoa.
+- **Fora desta fase:** `liberar-sso` e `elevar`; "ver como". A mudança de `okhttp` p/ `5.0.0-alpha.14` e o desugaring vêm do Amplify.
+- Testes em `app/src/test/.../dispositivo` e `.../auth` (mensagem de assinatura, interceptor com `MockWebServer`, máquina de
+  estados da sessão, código de pareamento, decisão de fluxo). A câmera/prova de vida só se valida em aparelho.
+
 ## Compliance
 
 - **Nenhum segredo no app nem no repo.** O código só carrega identificadores

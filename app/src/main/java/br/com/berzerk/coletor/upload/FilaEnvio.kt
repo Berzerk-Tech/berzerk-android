@@ -2,6 +2,7 @@ package br.com.berzerk.coletor.upload
 
 import br.com.berzerk.coletor.api.ApiException
 import br.com.berzerk.coletor.api.CodigoErro
+import br.com.berzerk.coletor.api.RostoCodigos
 import br.com.berzerk.coletor.api.UploadResponse
 import br.com.berzerk.coletor.api.mensagemCurta
 import br.com.berzerk.coletor.data.GrupoLeitura
@@ -51,8 +52,16 @@ sealed interface ResultadoEnvio {
     data class PastaFechada(val pastaId: String) : ResultadoEnvio
 }
 
-/** Erro de envio → resultado. 4xx para (exceto 408/429, que são "tente depois"); o resto é rede/servidor. */
+/** 401 do login por rosto que só quer dizer "agora não": sessão bloqueada por ausência (ou a sessão acabou e outra pessoa vai entrar). */
+private fun sessaoRostoIndisponivel(e: Throwable): Boolean =
+    e is ApiException && e.status == 401 && (e.codigo == RostoCodigos.SESSAO_BLOQUEADA || e.codigo == RostoCodigos.SESSAO_INVALIDA)
+
+/**
+ * Erro de envio → resultado. 4xx para (exceto 408/429, que são "tente depois"); o resto é rede/servidor.
+ * Sessão por rosto bloqueada/expirada NÃO descarta nada: as leituras seguem pendentes e sobem depois do desbloqueio.
+ */
 fun classificarFalha(e: Throwable): ResultadoEnvio = when {
+    sessaoRostoIndisponivel(e) -> ResultadoEnvio.SemRede("Sessão bloqueada. Desbloqueie com o rosto pra enviar.")
     e is ApiException && e.status in 400..499 && e.status != 408 && e.status != 429 ->
         ResultadoEnvio.Rejeitado(e.status, if (e.codigo == "coletor_revogado") "Este aparelho foi revogado no Nexus." else e.mensagemCurta())
     else -> ResultadoEnvio.SemRede(e.mensagemCurta())

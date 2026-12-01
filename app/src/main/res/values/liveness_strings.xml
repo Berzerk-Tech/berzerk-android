@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sobrescreve em pt-BR os textos do componente de prova de vida (com.amplifyframework.ui:liveness, nomes iguais aos da lib). -->
+<resources>
+    <string name="amplify_ui_liveness_challenge_a11y_cancel_content_description">Cancelar verificação</string>
+    <string name="amplify_ui_liveness_challenge_connecting">Conectando</string>
+    <string name="amplify_ui_liveness_challenge_instruction_hold_face_during_freshness">Fique parado</string>
+    <string name="amplify_ui_liveness_challenge_instruction_move_face">Coloque o rosto na frente da câmera</string>
+    <string name="amplify_ui_liveness_challenge_instruction_move_face_closer">Aproxime-se</string>
+    <string name="amplify_ui_liveness_challenge_instruction_move_face_further">Afaste-se</string>
+    <string name="amplify_ui_liveness_challenge_instruction_multiple_faces_detected">Só um rosto por verificação</string>
+    <string name="amplify_ui_liveness_challenge_recording_indicator_label">GRAVANDO</string>
+    <string name="amplify_ui_liveness_challenge_verifying">Verificando</string>
+    <string name="amplify_ui_liveness_get_ready_a11y_photosensitivity_icon_content_description">Aviso de fotossensibilidade</string>
+    <string name="amplify_ui_liveness_get_ready_begin_check">Iniciar verificação</string>
+    <string name="amplify_ui_liveness_get_ready_center_face_label">Centralize o rosto</string>
+    <string name="amplify_ui_liveness_get_ready_photosensitivity_description">Esta verificação pisca cores diferentes. Cuidado se você é fotossensível.</string>
+    <string name="amplify_ui_liveness_get_ready_photosensitivity_dialog_description">Algumas pessoas podem ter crises epiléticas com luzes coloridas. Cuidado se você ou alguém da sua família tem epilepsia.</string>
+    <string name="amplify_ui_liveness_get_ready_photosensitivity_dialog_dismiss">Entendi</string>
+    <string name="amplify_ui_liveness_get_ready_photosensitivity_dialog_title">Aviso de fotossensibilidade</string>
+    <string name="amplify_ui_liveness_get_ready_photosensitivity_title">Aviso de fotossensibilidade</string>
+</resources>

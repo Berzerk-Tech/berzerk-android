@@ -86,6 +86,8 @@ android {
     }
 
     compileOptions {
+        // O Amplify (prova de vida) exige core library desugaring.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -93,6 +95,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    testOptions {
+        // `NexusClient` montado nos testes JVM: o logging de debug chama android.util.Log.
+        unitTests.isReturnDefaultValues = true
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -136,6 +142,10 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.face.detection)
+    // Prova de vida (Rekognition Face Liveness) do login por rosto; credenciais vêm do Nexus, sem Amplify.configure.
+    implementation(libs.amplify.liveness)
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
 }

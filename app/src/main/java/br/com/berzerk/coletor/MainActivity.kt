@@ -47,9 +47,11 @@ class MainActivity : ComponentActivity() {
         RfidReader.iniciar(this)
     }
 
-    /** Toque na tela conta como atividade do operador (inatividade de 15 min encerra a sessão). */
+    /** Toque na tela conta como atividade do operador (inatividade de 15 min encerra a sessão; na sessão por rosto, o limite do Nexus bloqueia). */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        Graph.operador.registrarAtividade()
+        Graph.registrarAtividade()
+        // Descobriu a ausência estourada (ou já estava bloqueado): o toque não chega no app, só na tela de bloqueio.
+        if (Graph.sessaoRosto.bloqueada) return true
         return super.dispatchTouchEvent(ev)
     }
 
@@ -58,10 +60,18 @@ class MainActivity : ComponentActivity() {
      * PARAR da tela (pedido do Lucas: ler uma arara inteira sem ficar segurando). Só o primeiro
      * evento (sem auto-repeat); apertar de novo enquanto lê é ignorado.
      */
+    /** Tecla com a sessão por rosto bloqueada (ou que acabou de estourar a ausência) não chega no app. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        Graph.registrarAtividade()
+        if (Graph.sessaoRosto.bloqueada) return true
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        Graph.operador.registrarAtividade()
+        Graph.registrarAtividade()
         if (keyCode in RfidReader.KEYCODES_GATILHO) {
-            if (event.repeatCount == 0) RfidReader.gatilho(true)
+            // Sessão por rosto bloqueada: o gatilho não liga a leitura (a tela de bloqueio cobre o app).
+            if (event.repeatCount == 0 && !Graph.sessaoRosto.bloqueada) RfidReader.gatilho(true)
             return true
         }
         return super.onKeyDown(keyCode, event)

@@ -29,7 +29,7 @@ class OperadorSessao(
     private val scope: CoroutineScope,
     /** Conta do aparelho (Cognito) está logada? Sem ela não existe sessão de operador. */
     private val logado: () -> Boolean,
-) {
+) : br.com.berzerk.coletor.api.OperadorFonte {
     @Volatile private var token: String? = null
     @Volatile private var ultimaAtividade: Long = 0L
     @Volatile private var ultimaGravacao: Long = 0L
@@ -73,7 +73,7 @@ class OperadorSessao(
      * chama: uma request antiga (sync do iTag, leitura em voo) voltando com o token do operador
      * anterior não pode derrubar a sessão do operador novo.
      */
-    fun encerrarSe(token: String?) {
+    override fun encerrarSe(token: String?) {
         if (token != null && token == this.token) encerrar()
     }
 
@@ -92,7 +92,7 @@ class OperadorSessao(
     }
 
     /** Token pra mandar no header; `null` se não há sessão, ou se expirou/ficou inativa (e nesse caso encerra). */
-    fun tokenValido(): String? {
+    override fun tokenValido(): String? {
         val atual = token ?: return null
         if (inativoOuExpirado()) {
             encerrar()

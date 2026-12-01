@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import br.com.berzerk.coletor.auth.FluxoAcesso
 import br.com.berzerk.coletor.core.Config
 import br.com.berzerk.coletor.core.Graph
 import br.com.berzerk.coletor.rfid.AjustesUrovo
@@ -54,7 +55,7 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun ConfigScreen(voltar: () -> Unit) {
+fun ConfigScreen(voltar: () -> Unit, irRegistrar: () -> Unit) {
     val contexto = androidx.compose.ui.platform.LocalContext.current
     val escopo = androidx.compose.runtime.rememberCoroutineScope()
     var avisoSaida by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -64,6 +65,8 @@ fun ConfigScreen(voltar: () -> Unit) {
     val beep by prefs.beep.collectAsState()
     val potenciaMax by RfidReader.potenciaMax.collectAsState()
     val sync by Graph.itag.status.collectAsState()
+    val dispositivo by Graph.registro.info.collectAsState()
+    val fluxo by Graph.modo.fluxo.collectAsState()
     val fmt = NumberFormat.getIntegerInstance(Locale("pt", "BR"))
 
     Column(Modifier.fillMaxSize()) {
@@ -76,6 +79,26 @@ fun ConfigScreen(voltar: () -> Unit) {
                     Text("O Nexus cadastra este aparelho como coletor na primeira leitura; nada a configurar aqui.", color = TextoFraco)
                     LinhaInfo("Modelo", Graph.upload.modelo)
                     LinhaInfo("Id", Graph.upload.dispositivoId.takeLast(8))
+                }
+            }
+            Cartao {
+                Column {
+                    Rotulo("Login por rosto")
+                    Spacer(Modifier.height(6.dp))
+                    val d = dispositivo
+                    if (d != null) {
+                        LinhaInfo("Aparelho registrado", d.nome)
+                        LinhaInfo("Registro", d.id.take(8))
+                        Text(
+                            if (fluxo == FluxoAcesso.ROSTO) "Este aparelho entra pelo rosto. Pra desvincular, revogue no Nexus (Administração → Dispositivos)."
+                            else "Registrado, mas o login por rosto não está em uso agora (desligado no Nexus ou conta do aparelho escolhida). Volta ao abrir o app de novo.",
+                            color = TextoFraco,
+                        )
+                    } else {
+                        LinhaInfo("Aparelho", "Não registrado")
+                        Text("Registrando o aparelho, o login passa a ser pelo rosto, com prova de vida. O código vem do Nexus (Administração → Dispositivos).", color = TextoFraco)
+                        TextButton(onClick = irRegistrar) { Text("Registrar este aparelho", color = Texto) }
+                    }
                 }
             }
             Cartao {
@@ -151,6 +174,7 @@ fun ConfigScreen(voltar: () -> Unit) {
                 Column {
                     Rotulo("Conta do aparelho")
                     Spacer(Modifier.height(6.dp))
+                    if (fluxo == FluxoAcesso.ROSTO) Text("Em uso: o login por rosto. A conta do aparelho só entra em ação se o rosto estiver desligado no Nexus.", color = TextoFraco)
                     Text("Sai da conta compartilhada do aparelho e também encerra o operador atual. Abre o navegador por um instante pra encerrar a sessão do Google.", color = TextoFraco)
                     if (avisoSaida != null) Text(avisoSaida!!, color = Vermelho)
                     TextButton(onClick = {

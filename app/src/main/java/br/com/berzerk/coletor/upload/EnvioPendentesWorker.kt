@@ -9,7 +9,6 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import br.com.berzerk.coletor.auth.SessaoEstado
 import br.com.berzerk.coletor.core.Graph
 import java.util.concurrent.TimeUnit
 
@@ -20,20 +19,23 @@ import java.util.concurrent.TimeUnit
  */
 class EnvioPendentesWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        // Sem conta do aparelho logada não há Bearer: o pendente espera o próximo login (o app reenfileira ao abrir).
-        if (Graph.auth.sessao.value !is SessaoEstado.Logado) return Result.success()
+        // Sessão por rosto bloqueada por ausência: o servidor recusaria em nome de ninguém; tenta de novo depois.
+        if (Graph.sessaoRosto.bloqueada) return Result.retry()
+        // Sem conta do aparelho nem sessão por rosto não há Bearer: o pendente espera o próximo login (o app reenfileira ao abrir).
+        if (!Graph.temAcesso()) return Result.success()
         return if (Graph.upload.enviarTudoPendente()) Result.success() else Result.retry()
     }
 
     companion object {
         const val CHAVE = "upload-pendentes"
 
-        fun enfileirar(context: Context) {
+        /** [substituir] = REPLACE (descarta o backoff herdado, ex.: depois do desbloqueio); senão KEEP. */
+        fun enfileirar(context: Context, substituir: Boolean = false) {
             val pedido = OneTimeWorkRequestBuilder<EnvioPendentesWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
-            runCatching { WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(CHAVE, ExistingWorkPolicy.KEEP, pedido) }
+            runCatching { WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(CHAVE, if (substituir) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, pedido) }
         }
     }
 }
