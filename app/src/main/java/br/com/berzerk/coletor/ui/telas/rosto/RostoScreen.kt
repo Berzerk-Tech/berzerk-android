@@ -52,7 +52,7 @@ fun RostoScreen(irLiberar: () -> Unit) {
         if (!Graph.sessaoRosto.iniciar(resp)) throw IllegalStateException("O Nexus não devolveu a sessão. Tente de novo.")
     }
 
-    if (controle.fase is FaseProva.Detectando) {
+    if (controle.emTelaCheia) {
         DetectorDeProvaDeVida(controle, Modifier.fillMaxSize().background(Fundo).systemBarsPadding())
         return
     }
@@ -77,7 +77,7 @@ fun RostoScreen(irLiberar: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text("OLHE PRA CÂMERA", style = MaterialTheme.typography.displaySmall, color = Texto)
             Spacer(Modifier.height(8.dp))
-            Text("Você vai ver uma verificação rápida de rosto (com piscadas de luz na tela).", style = MaterialTheme.typography.bodySmall, color = TextoFraco)
+            Text("Você vai ver uma verificação rápida de rosto, com a câmera da frente.", style = MaterialTheme.typography.bodySmall, color = TextoFraco)
             Spacer(Modifier.height(24.dp))
             if (controle.ocupada) {
                 Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

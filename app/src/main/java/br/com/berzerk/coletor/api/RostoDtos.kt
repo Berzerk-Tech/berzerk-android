@@ -28,7 +28,12 @@ data class LivenessResponse(
     val sessionId: String = "",
     val regiao: String = "",
     val credenciais: LivenessCredenciaisDto = LivenessCredenciaisDto(),
+    /** `luz` (com luzes coloridas) ou `movimento`. Ausente ou desconhecido = `luz` (ver [desafioComLuz]). */
+    val desafio: String? = null,
 )
+
+/** O desafio com luzes coloridas é o padrão: só `movimento` explícito dispensa o aviso de fotossensibilidade. */
+fun desafioComLuz(desafio: String?): Boolean = desafio != "movimento"
 
 @Serializable
 data class LivenessSessaoBody(val livenessSessionId: String)

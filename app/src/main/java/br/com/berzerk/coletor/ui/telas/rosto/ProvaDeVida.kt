@@ -5,6 +5,15 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,13 +23,20 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import br.com.berzerk.coletor.api.ApiException
 import br.com.berzerk.coletor.api.LivenessBody
 import br.com.berzerk.coletor.api.LivenessResponse
 import br.com.berzerk.coletor.api.RostoCodigos
+import br.com.berzerk.coletor.api.desafioComLuz
 import br.com.berzerk.coletor.api.mensagemRosto
 import br.com.berzerk.coletor.core.Graph
+import br.com.berzerk.coletor.ui.comum.BotaoGrande
+import br.com.berzerk.coletor.ui.comum.Rotulo
+import br.com.berzerk.coletor.ui.theme.BerzerkTheme
+import br.com.berzerk.coletor.ui.theme.Texto
+import br.com.berzerk.coletor.ui.theme.TextoFraco
 import com.amplifyframework.auth.AWSCredentials
 import com.amplifyframework.auth.AWSCredentialsProvider
 import com.amplifyframework.core.Action
@@ -37,6 +53,8 @@ import java.time.Instant
 sealed interface FaseProva {
     data object Ociosa : FaseProva
     data object Abrindo : FaseProva
+    /** Desafio com luzes: aviso de fotossensibilidade nosso (a tela inicial da AWS, que o trazia, está desligada) antes da câmera. */
+    data class AvisoLuz(val prova: Detectando) : FaseProva
     data class Detectando(val sessionId: String, val regiao: String, val credenciais: AWSCredentialsProvider<AWSCredentials>) : FaseProva
     data object Verificando : FaseProva
 }
@@ -67,6 +85,9 @@ class ProvaDeVidaControle(
     var erro: String? by mutableStateOf(null); private set
     val ocupada: Boolean get() = fase !is FaseProva.Ociosa
 
+    /** Aviso de luz ou câmera: telas que ocupam a janela inteira (ver [DetectorDeProvaDeVida]). */
+    val emTelaCheia: Boolean get() = fase is FaseProva.AvisoLuz || fase is FaseProva.Detectando
+
     /** Toque do botão: câmera liberada → abre; senão pede a permissão e abre se concederem. */
     fun tocar() {
         if (ocupada) return
@@ -89,7 +110,8 @@ class ProvaDeVidaControle(
             try {
                 val resp: LivenessResponse = Graph.api.abrirLiveness(LivenessBody(finalidade))
                 if (resp.sessionId.isBlank()) throw IllegalStateException("O Nexus não devolveu a sessão de prova de vida.")
-                fase = FaseProva.Detectando(resp.sessionId, resp.regiao, CredenciaisDoNexus(resp.credenciais))
+                val detectando = FaseProva.Detectando(resp.sessionId, resp.regiao, CredenciaisDoNexus(resp.credenciais))
+                fase = if (desafioComLuz(resp.desafio)) FaseProva.AvisoLuz(detectando) else detectando
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -141,9 +163,14 @@ class ProvaDeVidaControle(
         )
     }
 
-    /** Voltar durante a prova de vida. */
+    /** "Continuar" no aviso de luz: só então a câmera abre. */
+    fun continuarAposAviso() {
+        (fase as? FaseProva.AvisoLuz)?.let { fase = it.prova }
+    }
+
+    /** Voltar ou "Cancelar" durante o aviso de luz ou a prova de vida. */
     fun cancelar() {
-        if (fase is FaseProva.Detectando) falhar("Verificação cancelada.")
+        if (emTelaCheia) falhar("Verificação cancelada.")
     }
 
     private fun falhar(mensagem: String) {
@@ -174,19 +201,52 @@ fun rememberProvaDeVida(finalidade: String, executar: suspend (String) -> Unit):
     }
 }
 
-/** O componente da AWS em tela cheia (só aparece na fase `Detectando`). Voltar cancela a verificação. */
+/**
+ * Telas da prova de vida em janela inteira: o aviso de luz (só no desafio com luzes) e o componente da AWS.
+ * Voltar ou Cancelar encerra nas duas.
+ */
 @Composable
 fun DetectorDeProvaDeVida(controle: ProvaDeVidaControle, modifier: Modifier = Modifier) {
-    val fase = controle.fase as? FaseProva.Detectando ?: return
+    val fase = controle.fase
+    if (fase !is FaseProva.AvisoLuz && fase !is FaseProva.Detectando) return
     BackHandler(true) { controle.cancelar() }
-    androidx.compose.foundation.layout.Box(modifier) {
-        FaceLivenessDetector(
-            sessionId = fase.sessionId,
-            region = fase.regiao,
-            credentialsProvider = fase.credenciais,
-            disableStartView = false,
-            onComplete = Action { controle.completou(fase.sessionId) },
-            onError = Consumer { controle.falhou(it) },
+    // O detector da AWS lê o MaterialTheme do entorno; o BerzerkTheme aqui garante o tema do app também quando o detector abre dentro de um Dialog.
+    BerzerkTheme {
+        Box(modifier) {
+            when (fase) {
+                is FaseProva.AvisoLuz -> AvisoDeLuz(onContinuar = controle::continuarAposAviso, onCancelar = controle::cancelar)
+                is FaseProva.Detectando -> FaceLivenessDetector(
+                    sessionId = fase.sessionId,
+                    region = fase.regiao,
+                    credentialsProvider = fase.credenciais,
+                    // A tela inicial da AWS ("Iniciar verificação") sai: a pessoa já tocou no botão do app, e o aviso de luz é o `AvisoDeLuz`.
+                    disableStartView = true,
+                    onComplete = Action { controle.completou(fase.sessionId) },
+                    onError = Consumer { controle.falhou(it) },
+                )
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvisoDeLuz(onContinuar: () -> Unit, onCancelar: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center) {
+        Rotulo("Verificação do rosto")
+        Spacer(Modifier.height(10.dp))
+        Text("AVISO DE LUZ", style = MaterialTheme.typography.displaySmall, color = Texto)
+        Spacer(Modifier.height(10.dp))
+        Text("A tela vai piscar em cores por alguns segundos.", style = MaterialTheme.typography.titleMedium, color = Texto)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Se você tem epilepsia ou sensibilidade a luzes, toque em Cancelar e fale com o supervisor.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = TextoFraco,
         )
+        Spacer(Modifier.height(28.dp))
+        BotaoGrande("Continuar", onClick = onContinuar)
+        Spacer(Modifier.height(12.dp))
+        BotaoGrande("Cancelar", onClick = onCancelar, contorno = true)
     }
 }
