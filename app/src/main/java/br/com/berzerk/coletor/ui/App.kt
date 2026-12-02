@@ -53,6 +53,7 @@ import br.com.berzerk.coletor.ui.telas.LeituraColetorScreen
 import br.com.berzerk.coletor.ui.telas.PreviaSessoes
 import br.com.berzerk.coletor.upload.EnvioPendentesWorker
 import br.com.berzerk.coletor.ui.telas.LeituraScreen
+import br.com.berzerk.coletor.ui.telas.MapaAraraScreen
 import br.com.berzerk.coletor.ui.telas.LoginScreen
 import br.com.berzerk.coletor.ui.telas.MeCache
 import br.com.berzerk.coletor.ui.telas.rosto.BloqueioTela
@@ -84,6 +85,7 @@ object Rotas {
     const val REVISAO_MODELO = "revisao/{chave}"
     const val LEITURA = "leitura"
     const val GAIOLA = "gaiola"
+    const val MAPA_ARARA = "mapa-arara"
     const val GAIOLA_FECHAMENTOS = "gaiola/fechamentos"
     const val ESTOQUE_LOJA_HISTORICO = "estoque-loja/historico?produtoId={produtoId}"
     fun historicoEstoqueLoja(produtoId: String? = null) = "estoque-loja/historico" + (produtoId?.takeIf { it.isNotBlank() }?.let { "?produtoId=${Uri.encode(it)}" } ?: "")
@@ -226,6 +228,7 @@ fun App() {
                     irInventario = { nav.navigate(Rotas.INVENTARIO) },
                     irImpressao = { nav.navigate(Rotas.IMPRESSAO) },
                     irGaiola = { nav.navigate(Rotas.GAIOLA) },
+                    irMapaArara = { nav.navigate(Rotas.MAPA_ARARA) },
                     irConfig = { nav.navigate(Rotas.CONFIG) },
                 )
             }
@@ -272,6 +275,7 @@ fun App() {
             }
             composable(Rotas.LEITURA) { LeituraScreen(voltar = { nav.popBackStack() }) }
             composable(Rotas.GAIOLA) { GaiolaScreen(voltar = { nav.popBackStack() }, irFechamentos = { nav.navigate(Rotas.GAIOLA_FECHAMENTOS) }) }
+            composable(Rotas.MAPA_ARARA) { MapaAraraScreen(voltar = { nav.popBackStack() }) }
             composable(Rotas.GAIOLA_FECHAMENTOS) { GaiolaFechamentosScreen(voltar = { nav.popBackStack() }) }
             composable(Rotas.INVENTARIO) {
                 InventarioListaScreen(
