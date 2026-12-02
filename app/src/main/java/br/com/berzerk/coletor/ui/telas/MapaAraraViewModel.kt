@@ -11,22 +11,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import br.com.berzerk.coletor.core.Graph
 import br.com.berzerk.coletor.data.AmostraMapa
-import br.com.berzerk.coletor.data.CalibracaoMapa
+import br.com.berzerk.coletor.data.Apontar
 import br.com.berzerk.coletor.data.ForaDoLugar
 import br.com.berzerk.coletor.data.Mira
 import br.com.berzerk.coletor.data.POTENCIA_MAPA_MIN
 import br.com.berzerk.coletor.data.PecaMapa
 import br.com.berzerk.coletor.data.acharForaDoLugar
+import br.com.berzerk.coletor.data.apontarDaMatriz
 import br.com.berzerk.coletor.data.centrosPorTamanho
 import br.com.berzerk.coletor.data.curvaturaDaAntena
-import br.com.berzerk.coletor.data.miraDaMatriz
 import br.com.berzerk.coletor.data.parseNomeItag
 import br.com.berzerk.coletor.data.posicaoDaEtiqueta
 import br.com.berzerk.coletor.data.proximaPotencia
+import br.com.berzerk.coletor.data.relativaA
 import br.com.berzerk.coletor.data.tamanhoDaEtiqueta
 import br.com.berzerk.coletor.data.tamanhosSemSeparacao
 import br.com.berzerk.coletor.rfid.AjustesZebra
+import br.com.berzerk.coletor.rfid.ImagerZebra
 import br.com.berzerk.coletor.rfid.Leitura
+import br.com.berzerk.coletor.rfid.QuadroImager
 import br.com.berzerk.coletor.rfid.RfidEstado
 import br.com.berzerk.coletor.rfid.RfidReader
 import br.com.berzerk.coletor.rfid.TipoLeitor
@@ -41,14 +44,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
-enum class PassoMapa { CAMERA, CANTO_1, CANTO_2, VARRER }
+/** Uma imagem do leitor, no lugar pra onde ele apontava (graus). */
+class PedacoMapa(val imagem: Bitmap, val x: Double, val y: Double, val tombo: Double)
 
 data class MapaUi(
-    val passo: PassoMapa = PassoMapa.CAMERA,
-    val foto: Bitmap? = null,
-    /** Cantos da arara na foto (0..1), que o operador ajusta tocando. */
-    val canto1: Pair<Float, Float> = 0.12f to 0.12f,
-    val canto2: Pair<Float, Float> = 0.88f to 0.88f,
+    /** `false` = achando a potência; `true` = potência travada, montando o mapa. */
+    val varrendo: Boolean = false,
     val potencia: Int = 20,
     val ajustando: Boolean = true,
     val potenciaBoa: Boolean = false,
@@ -57,35 +58,39 @@ data class MapaUi(
     val pecas: List<PecaMapa> = emptyList(),
     val fora: List<ForaDoLugar> = emptyList(),
     val colados: List<Pair<String, String>> = emptyList(),
-    /** Onde o leitor aponta agora, na foto. */
-    val cursor: Pair<Float, Float>? = null,
-    val calibracao: CalibracaoMapa? = null,
-    val pelaTraseira: Boolean = false,
+    /** Fundo do mapa: imagens do leitor, da mais velha pra mais nova. */
+    val fundo: List<PedacoMapa> = emptyList(),
+    /** Pra onde aponta agora. */
+    val cursor: Mira = Mira(0.0, 0.0),
+    /** Empurra o calor pra cima/baixo (graus): a antena fica abaixo do leitor de cima. */
+    val subirCalor: Int = 0,
     val sensor: String? = null,
     val aviso: String? = null,
 )
 
 /**
- * Mapa da arara (EXPERIMENTAL, só no app de teste). Câmera + pistola ligada acham a potência → foto → o operador
- * mira os dois cantos da arara (casa os graus do giroscópio com a foto) → varre sem sair do lugar. Conta em
- * `data/MapaArara.kt`. Nada vai pro Nexus nem pro Room. Ao sair, potência e ajustes do leitor voltam ao que eram.
+ * Mapa da arara (EXPERIMENTAL). Kit RFD40 + TC22: antena e leitor de código de barras apontam juntos pela ponta do
+ * aparelho, então o giroscópio diz pra onde os DOIS olham. As imagens do leitor ([ImagerZebra]) montam o fundo e cada
+ * etiqueta vira uma mancha na direção de onde responde mais forte (`data/MapaArara.kt`). Sem imagem, o mapa funciona
+ * em fundo escuro. Nada vai pro Nexus nem pro Room. Ao sair, potência e ajustes do leitor voltam ao que eram.
  */
 class MapaAraraViewModel : ViewModel(), SensorEventListener {
     private val _ui = MutableStateFlow(MapaUi())
     val ui: StateFlow<MapaUi> = _ui
+    val imager = ImagerZebra(Graph.appContext, viewModelScope, ::aoQuadro)
 
     private class Giro(val em: Long, val matriz: FloatArray)
 
     private val sensores = Graph.appContext.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    /** Histórico curto: a leitura chega do sled atrasada e precisa da mira de quando aconteceu. */
+    /** Histórico curto: leitura e imagem chegam atrasadas e precisam da mira de quando aconteceram. */
     private val giros = ArrayDeque<Giro>()
+    private var zero: Mira? = null
 
     private val series = LinkedHashMap<String, MutableList<AmostraMapa>>()
     private val rotulos = HashMap<String, Pair<String, String>>()
     private val semCadastro = HashSet<String>()
     private val picos = HashMap<String, Int>()
     private val bruto = StringBuilder()
-    private var miraCanto1: Mira? = null
     private var total = 0
     private var mudou = false
     private var geracao = 0
@@ -100,8 +105,9 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
             _ui.update { it.copy(sensor = if (s.type == Sensor.TYPE_GAME_ROTATION_VECTOR) "giroscópio" else "bússola") }
         }
         prepararLeitor()
+        imager.iniciar()
         viewModelScope.launch { RfidReader.leituras.collect { aoLer(it) } }
-        viewModelScope.launch { while (isActive) { delay(80); moverCursor() } }
+        viewModelScope.launch { while (isActive) { delay(60); moverCursor() } }
         viewModelScope.launch { while (isActive) { delay(800); if (mudou) { mudou = false; calcular() } } }
         viewModelScope.launch { while (isActive) { delay(1_500); ajustarPotencia() } }
     }
@@ -121,7 +127,7 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         if (RfidReader.tipo.value == TipoLeitor.ZEBRA) RfidReader.zebra.aplicarAjustes(Graph.prefs.ajustesZebra.value)
     }
 
-    // ---- sensor ----
+    // ---- pra onde aponta ----
 
     override fun onSensorChanged(e: SensorEvent) {
         val m = FloatArray(9)
@@ -132,29 +138,39 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    private fun miraEm(quando: Long): Mira? = giros.minByOrNull { abs(it.em - quando) }?.let { miraDaMatriz(it.matriz, _ui.value.pelaTraseira) }
+    /** Mira em graus a partir de onde o mapa começou. */
+    private fun apontarEm(quando: Long): Apontar? {
+        val a = giros.minByOrNull { abs(it.em - quando) }?.let { apontarDaMatriz(it.matriz) } ?: return null
+        val z = zero ?: a.mira.also { zero = it }
+        return Apontar(relativaA(z, a.mira), a.tombo)
+    }
 
     private fun moverCursor() {
-        val c = _ui.value.calibracao ?: return
-        val r = c.relativa(miraEm(SystemClock.elapsedRealtime()) ?: return)
-        val (x, y) = c.naFoto(r.x, r.y)
-        _ui.update { it.copy(cursor = x.toFloat() to y.toFloat()) }
+        val a = apontarEm(SystemClock.elapsedRealtime()) ?: return
+        _ui.update { it.copy(cursor = a.mira) }
+    }
+
+    private fun aoQuadro(q: QuadroImager) {
+        val a = apontarEm(q.em - ATRASO_IMAGEM_MS) ?: return
+        val novo = PedacoMapa(q.imagem, a.mira.x, a.mira.y, a.tombo)
+        // Um pedaço por região: o novo substitui o que cobria quase o mesmo lugar.
+        _ui.update { ui ->
+            val resto = ui.fundo.filter { abs(it.x - novo.x) > 12 || abs(it.y - novo.y) > 8 }
+            ui.copy(fundo = resto.takeLast(MAX_PEDACOS - 1) + novo)
+        }
     }
 
     // ---- leitura ----
 
     private fun aoLer(l: Leitura) {
-        val ui = _ui.value
-        if (ui.passo == PassoMapa.CAMERA) picos[l.epc] = maxOf(picos[l.epc] ?: -200, l.rssi)
-        val c = ui.calibracao
-        if (ui.passo != PassoMapa.VARRER || c == null) return
+        if (!_ui.value.varrendo) { picos[l.epc] = maxOf(picos[l.epc] ?: -200, l.rssi); return }
         val idade = (System.currentTimeMillis() - l.em).coerceAtLeast(0)
-        val r = c.relativa(miraEm(SystemClock.elapsedRealtime() - idade - ATRASO_LEITOR_MS) ?: return)
+        val m = apontarEm(SystemClock.elapsedRealtime() - idade - ATRASO_LEITOR_MS)?.mira ?: return
         val lista = series.getOrPut(l.epc) { mutableListOf() }
         total++
         if (lista.size >= MAX_AMOSTRAS) return
-        lista += AmostraMapa(r.x, r.y, l.rssi)
-        bruto.append(l.em).append(';').append(l.epc).append(';').append(l.rssi).append(';').append(r.x).append(';').append(r.y).append('\n')
+        lista += AmostraMapa(m.x, m.y, l.rssi)
+        bruto.append(l.em).append(';').append(l.epc).append(';').append(l.rssi).append(';').append(m.x).append(';').append(m.y).append('\n')
         mudou = true
     }
 
@@ -183,10 +199,10 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         _ui.update { it.copy(etiquetas = copia.size, leituras = total, pecas = pecas, fora = fora, colados = colados) }
     }
 
-    /** Só no passo da câmera, com a pistola ligada: para, muda a potência e volta a ler, até o sinal ficar bom. */
+    /** Antes da varredura, com a pistola ligada: para, muda a potência e volta a ler, até o sinal ficar bom. */
     private suspend fun ajustarPotencia() {
         val ui = _ui.value
-        if (ui.passo != PassoMapa.CAMERA) return
+        if (ui.varrendo) return
         val janela = picos.values.toList()
         picos.clear()
         _ui.update { it.copy(etiquetas = janela.size) }
@@ -203,8 +219,7 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         RfidReader.setPotencia(dbm)
         delay(150)
         picos.clear()
-        // Fotografou no meio da troca: a pistola fica parada.
-        if (lia && _ui.value.passo == PassoMapa.CAMERA) RfidReader.comecar()
+        if (lia) RfidReader.comecar()
     }
 
     // ---- ações da tela ----
@@ -217,59 +232,20 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
 
     fun ligarAjuste() = _ui.update { it.copy(ajustando = true, potenciaBoa = false) }
 
-    /** Muda de onde sai a antena; a mira já feita não vale mais. */
-    fun trocarSaidaDaAntena() {
-        _ui.update { it.copy(pelaTraseira = !it.pelaTraseira) }
-        if (_ui.value.foto != null) refazerMira()
-    }
-
-    fun fotografou(foto: Bitmap?) {
-        if (foto == null) { _ui.update { it.copy(aviso = "A câmera ainda não abriu. Tente de novo.") }; return }
-        RfidReader.parar()
-        _ui.update { it.copy(foto = foto, passo = PassoMapa.CANTO_1, aviso = null) }
-    }
-
-    fun tocouNaFoto(x: Float, y: Float) = _ui.update {
-        when (it.passo) {
-            PassoMapa.CANTO_1 -> it.copy(canto1 = x to y)
-            PassoMapa.CANTO_2 -> it.copy(canto2 = x to y)
-            else -> it
-        }
-    }
-
-    /** "Estou mirando aqui": guarda a direção do leitor pro canto marcado. */
-    fun confirmarCanto() {
-        val ui = _ui.value
-        val m = miraEm(SystemClock.elapsedRealtime())
-        if (m == null) { _ui.update { it.copy(aviso = "O aparelho ainda não disse pra onde aponta. Mexa ele um pouco.") }; return }
-        if (abs(m.y) > 65) {
-            _ui.update { it.copy(aviso = "O leitor parece apontar pro teto ou pro chão. Se ele está mirando a arara, toque em \"Antena\" lá em cima.") }
-            return
-        }
-        if (ui.passo == PassoMapa.CANTO_1) {
-            miraCanto1 = m
-            _ui.update { it.copy(passo = PassoMapa.CANTO_2, aviso = null) }
-            return
-        }
-        val m1 = miraCanto1 ?: return
-        val c = CalibracaoMapa(m1, ui.canto1.first.toDouble(), ui.canto1.second.toDouble(), m, ui.canto2.first.toDouble(), ui.canto2.second.toDouble())
-        val problema = c.problema()
-        if (problema != null) { _ui.update { it.copy(passo = PassoMapa.CANTO_1, aviso = problema) }; return }
+    /** Trava a potência e começa o mapa do zero, com a frente atual no meio. */
+    fun comecarVarredura() {
         limpar()
-        _ui.update { it.copy(calibracao = c, passo = PassoMapa.VARRER, aviso = null) }
+        _ui.update { it.copy(varrendo = true) }
+        if (RfidReader.estado.value !is RfidEstado.Lendo) RfidReader.gatilho(true)
     }
 
-    fun refazerMira() {
+    fun voltarProAjuste() {
         RfidReader.parar()
         limpar()
-        _ui.update { it.copy(passo = PassoMapa.CANTO_1, calibracao = null, cursor = null, aviso = null) }
+        _ui.update { it.copy(varrendo = false, potenciaBoa = false) }
     }
 
-    fun novaFoto() {
-        RfidReader.parar()
-        limpar()
-        _ui.update { it.copy(passo = PassoMapa.CAMERA, foto = null, calibracao = null, cursor = null, aviso = null, potenciaBoa = false) }
-    }
+    fun moverCalor(graus: Int) = _ui.update { it.copy(subirCalor = (it.subirCalor + graus).coerceIn(-30, 30)) }
 
     fun limpar() {
         geracao++
@@ -278,15 +254,17 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         bruto.setLength(0)
         total = 0
         mudou = false
-        _ui.update { it.copy(etiquetas = 0, leituras = 0, pecas = emptyList(), fora = emptyList(), colados = emptyList()) }
+        zero = null
+        _ui.update { it.copy(etiquetas = 0, leituras = 0, pecas = emptyList(), fora = emptyList(), colados = emptyList(), fundo = emptyList()) }
     }
 
     /** CSV com as leituras cruas, pra estudar a varredura fora do aparelho. */
     fun exportar(contexto: Context): File? = runCatching {
         val pasta = File(contexto.cacheDir, "mapa").apply { mkdirs() }
         val arquivo = File(pasta, "mapa-arara-${System.currentTimeMillis()}.csv")
+        val img = imager.estado.value
         arquivo.bufferedWriter().use { w ->
-            w.write("# potencia=${_ui.value.potencia} sensor=${_ui.value.sensor} traseira=${_ui.value.pelaTraseira}\n")
+            w.write("# potencia=${_ui.value.potencia} sensor=${_ui.value.sensor} datawedge=${img.versao} modo=${img.modo} quadros=${img.quadros} resposta=${img.resposta} subirCalor=${_ui.value.subirCalor}\n")
             w.write("quando;epc;rssi;x;y;modelo;tamanho\n")
             bruto.lineSequence().filter { it.isNotEmpty() }.forEach { linha ->
                 val n = rotulos[linha.split(';')[1]]
@@ -298,13 +276,16 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
 
     override fun onCleared() {
         sensores.unregisterListener(this)
+        imager.liberar()
         restaurarLeitor()
         super.onCleared()
     }
 
     private companion object {
-        /** Do ar até o app pelo Bluetooth. Chute inicial: varrer ida e volta cancela o que sobrar. */
+        /** Do ar até o app. Chutes iniciais: varrer ida e volta cancela o que sobrar. */
         const val ATRASO_LEITOR_MS = 120L
+        const val ATRASO_IMAGEM_MS = 120L
         const val MAX_AMOSTRAS = 600
+        const val MAX_PEDACOS = 40
     }
 }

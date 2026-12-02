@@ -3,6 +3,7 @@ package br.com.berzerk.coletor.data
 import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 
 /*
@@ -46,36 +47,20 @@ fun diferencaAngulo(a: Double, b: Double): Double {
     return d
 }
 
+/** Pra onde o leitor aponta e quanto está tombado (graus; positivo = lado direito mais alto). */
+data class Apontar(val mira: Mira, val tombo: Double)
+
 /**
- * Pra onde o leitor aponta, pela matriz de rotação do Android (aparelho → mundo, 3×3 por linhas).
- * [pelaTraseira] = a antena sai pelas costas do aparelho (-Z); senão, pela ponta de cima (+Y).
+ * Pela matriz de rotação do Android (aparelho → mundo, 3×3 por linhas). No kit RFD40 + TC22 a antena e o leitor de
+ * código de barras olham pela ponta de cima do aparelho (+Y).
  */
-fun miraDaMatriz(r: FloatArray, pelaTraseira: Boolean): Mira {
-    val c = if (pelaTraseira) 2 else 1
-    val s = if (pelaTraseira) -1.0 else 1.0
-    val leste = s * r[c]
-    val norte = s * r[3 + c]
-    val cima = (s * r[6 + c]).coerceIn(-1.0, 1.0)
-    return Mira(Math.toDegrees(atan2(leste, norte)), Math.toDegrees(asin(cima)))
-}
+fun apontarDaMatriz(r: FloatArray): Apontar = Apontar(
+    Mira(Math.toDegrees(atan2(r[1].toDouble(), r[4].toDouble())), Math.toDegrees(asin(r[7].toDouble().coerceIn(-1.0, 1.0)))),
+    Math.toDegrees(asin(r[6].toDouble().coerceIn(-1.0, 1.0))),
+)
 
-/** Liga os graus da mira aos pontos da foto (0..1, `y` pra baixo) por dois cantos que o operador mirou. */
-data class CalibracaoMapa(val mira1: Mira, val fx1: Double, val fy1: Double, val mira2: Mira, val fx2: Double, val fy2: Double) {
-    private val dx = diferencaAngulo(mira2.x, mira1.x)
-    private val dy = mira2.y - mira1.y
-
-    /** Mira em graus relativos ao canto 1 (tira a volta de 360°). */
-    fun relativa(m: Mira) = Mira(diferencaAngulo(m.x, mira1.x), m.y - mira1.y)
-
-    fun naFoto(x: Double, y: Double): Pair<Double, Double> = (fx1 + x / dx * (fx2 - fx1)) to (fy1 + y / dy * (fy2 - fy1))
-
-    /** `null` = boa; senão, o que o operador precisa refazer. Canto 1 = de cima à esquerda; canto 2 = de baixo à direita. */
-    fun problema(): String? = when {
-        fx2 - fx1 < 0.15 || fy2 - fy1 < 0.15 -> "Os dois cantos estão perto demais na foto."
-        dx < 5.0 || dy > -5.0 -> "A mira não foi do canto de cima à esquerda pro de baixo à direita. Mire de novo, girando o leitor sem sair do lugar."
-        else -> null
-    }
-}
+/** Graus à direita e acima de [zero], que tira a volta de 360° e o alargamento do giro quando se aponta pra cima/baixo. */
+fun relativaA(zero: Mira, m: Mira) = Mira(diferencaAngulo(m.x, zero.x) * cos(Math.toRadians(m.y)), m.y)
 
 private class Somas(amostras: List<AmostraMapa>) {
     val n = amostras.size.toDouble()

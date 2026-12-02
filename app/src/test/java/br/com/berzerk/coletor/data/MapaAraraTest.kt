@@ -1,5 +1,8 @@
 package br.com.berzerk.coletor.data
 
+import br.com.berzerk.coletor.rfid.ModoImager
+import br.com.berzerk.coletor.rfid.brilhoParaArgb
+import br.com.berzerk.coletor.rfid.modoDoImager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -81,25 +84,36 @@ class MapaAraraTest {
         assertEquals(1, tamanhosSemSeparacao(centrosPorTamanho(pecas)).size)
     }
 
-    @Test fun miraPelaPontaDeCimaEPelaTraseira() {
-        // Aparelho deitado, ponta de cima pro norte: rotação identidade.
-        val identidade = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
-        val ponta = miraDaMatriz(identidade, pelaTraseira = false)
-        assertEquals(0.0, ponta.x, 0.01)
-        assertEquals(0.0, ponta.y, 0.01)
-        assertEquals(-90.0, miraDaMatriz(identidade, pelaTraseira = true).y, 0.01)
+    @Test fun apontaPelaPontaDeCima() {
+        // Aparelho deitado, ponta pro norte: rotação identidade.
+        val norte = apontarDaMatriz(floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f))
+        assertEquals(0.0, norte.mira.x, 0.01)
+        assertEquals(0.0, norte.mira.y, 0.01)
+        assertEquals(0.0, norte.tombo, 0.01)
         // Girado pro leste (direita): o ângulo cresce.
-        assertEquals(90.0, miraDaMatriz(floatArrayOf(0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f), pelaTraseira = false).x, 0.01)
+        assertEquals(90.0, apontarDaMatriz(floatArrayOf(0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f)).mira.x, 0.01)
     }
 
-    @Test fun calibracaoPassaPelaVoltaDe360() {
-        val c = CalibracaoMapa(Mira(170.0, 20.0), 0.1, 0.1, Mira(-170.0, -20.0), 0.9, 0.9)
-        assertNull(c.problema())
-        val m = c.relativa(Mira(180.0, 0.0))
-        val (fx, fy) = c.naFoto(m.x, m.y)
-        assertEquals(0.5, fx, 0.001)
-        assertEquals(0.5, fy, 0.001)
-        assertNotNull(CalibracaoMapa(Mira(10.0, 0.0), 0.1, 0.1, Mira(5.0, -20.0), 0.9, 0.9).problema())
+    @Test fun miraRelativaPassaPelaVoltaDe360() {
+        assertEquals(20.0, relativaA(Mira(170.0, 0.0), Mira(-170.0, 0.0)).x, 0.001)
+        // Apontando 60° pra cima, o mesmo giro vale metade.
+        assertEquals(10.0, relativaA(Mira(0.0, 0.0), Mira(20.0, 60.0)).x, 0.001)
+    }
+
+    @Test fun imagemDoLeitorPulaASobraDaLinha() {
+        // 4×2 com 2 bytes de sobra por linha (stride 6).
+        val dados = byteArrayOf(10, 20, 30, 40, 99, 99, 50, 60, 70, -1, 99, 99)
+        val px = brilhoParaArgb(dados, 4, 2, 6, 1)
+        assertEquals(listOf(10, 20, 30, 40, 50, 60, 70, 255), px.map { it and 0xFF })
+        assertEquals(listOf(10, 30), brilhoParaArgb(dados, 4, 2, 6, 2).map { it and 0xFF })
+    }
+
+    @Test fun modoPelaVersaoDoDataWedge() {
+        assertEquals(ModoImager.FLUXO, modoDoImager("15.0.52"))
+        assertEquals(ModoImager.FLUXO, modoDoImager("16.1.3"))
+        assertEquals(ModoImager.FOTO, modoDoImager("15.0.21"))
+        assertEquals(ModoImager.FOTO, modoDoImager("11.4.46"))
+        assertNull(modoDoImager("8.2.709"))
     }
 
     @Test fun potenciaSobeDesceEPara() {
