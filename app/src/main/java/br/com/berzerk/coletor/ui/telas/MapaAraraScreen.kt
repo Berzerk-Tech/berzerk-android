@@ -46,7 +46,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import br.com.berzerk.coletor.rfid.ModoImager
 import br.com.berzerk.coletor.rfid.RfidEstado
 import br.com.berzerk.coletor.rfid.RfidReader
 import br.com.berzerk.coletor.ui.comum.BotaoGrande
@@ -82,7 +81,6 @@ fun MapaAraraScreen(voltar: () -> Unit) {
     val ui by vm.ui.collectAsState()
     val img by vm.imager.estado.collectAsState()
     val rfid by RfidReader.estado.collectAsState()
-    val lendo = rfid is RfidEstado.Lendo
     val contexto = LocalContext.current
     var modelo by remember { mutableStateOf<String?>(null) }
     var inteira by remember { mutableStateOf(false) }
@@ -93,71 +91,59 @@ fun MapaAraraScreen(voltar: () -> Unit) {
         Cabecalho(
             titulo = "Mapa da arara",
             subtitulo = "TESTE · ${ui.sensor ?: "sem sensor"} · ${ui.potencia} dBm",
-            aoVoltar = { RfidReader.parar(); voltar() },
-            acao = { TextButton(onClick = { inteira = !inteira }) { Text(if (inteira) "Ver de frente" else "Ver inteira", color = Texto) } },
+            aoVoltar = { vm.parar(); voltar() },
+            acao = { if (ui.iniciado) TextButton(onClick = { inteira = !inteira }) { Text(if (inteira) "Ver de frente" else "Ver inteira", color = Texto) } },
         )
-        (rfid as? RfidEstado.Erro)?.let { Aviso(it.motivo, Vermelho) }
         ui.aviso?.let { Aviso(it, Ambar) }
-
-        if (ui.varrendo && modelos.isNotEmpty()) {
+        if (modelos.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChipCategoria("Todos", escolhido == null) { modelo = null }
                 modelos.take(40).forEach { m -> ChipCategoria(m, escolhido == m) { modelo = m } }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()) { Mapa(ui, escolhido, inteira && ui.varrendo) }
-
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (img.modo != null) {
-                TextButton(onClick = { if (img.querendo) vm.imager.parar() else vm.imager.disparar() }) {
-                    Text(if (img.modo == ModoImager.FOTO) "Fotografar" else if (img.querendo) "Parar imagem" else "Ligar imagem", color = Verde)
+        Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()) {
+            Mapa(ui, escolhido, inteira && ui.iniciado)
+            Column(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                val (cor, leitura) = when (val r = rfid) {
+                    is RfidEstado.Erro -> Vermelho to "RFID: ${r.motivo}"
+                    RfidEstado.Desligado, RfidEstado.Iniciando -> Ambar to "RFID: conectando a pistola…"
+                    RfidEstado.Pronto -> (if (ui.lendo) Ambar else TextoFraco) to (if (ui.lendo) "RFID: ligando a leitura…" else "RFID: pronto")
+                    RfidEstado.Lendo -> if (ui.leituras == 0) Ambar to "RFID: lendo, nenhuma etiqueta ainda" else Verde to "RFID: ${ui.etiquetas} etiquetas · ${ui.leituras} leituras"
                 }
-                TextButton(onClick = { vm.imager.trocarLuz() }) { Text(if (img.luz) "Luz ligada" else "Luz apagada", color = Texto) }
-            }
-            if (ui.varrendo) {
-                TextButton(onClick = { vm.moverCalor(1) }) { Text("Calor ↑", color = Texto) }
-                TextButton(onClick = { vm.moverCalor(-1) }) { Text("Calor ↓", color = Texto) }
+                Text(leitura + if (ui.lendo && ui.ajustando) " · ajustando potência" else "", color = cor, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (img.quadros > 0) "Câmera de cima: ${img.quadros} imagens (${img.modo?.rotulo})" else "Câmera de cima: ${img.resposta}${img.versao?.let { " · DataWedge $it" }.orEmpty()}",
+                    color = if (img.quadros > 0) Verde else Ambar, style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
-        Text(
-            "Leitor de cima: ${img.modo?.rotulo ?: "sem imagem"}${img.versao?.let { " · DataWedge $it" }.orEmpty()} · ${img.quadros} imagens · ${img.resposta}",
-            color = TextoFraco, style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(horizontal = 16.dp),
-        )
-
-        if (!ui.varrendo) {
+        if (!ui.iniciado) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val estado = when {
-                    ui.potenciaBoa -> "Potência boa. ${ui.etiquetas} etiquetas respondendo."
-                    !lendo -> "Fique a 1 metro, aponte pra arara e ligue a pistola. A potência se ajusta sozinha."
-                    ui.ajustando -> "Ajustando a potência… ${ui.etiquetas} etiquetas"
-                    else -> "Potência na mão · ${ui.etiquetas} etiquetas"
-                }
-                Text(estado, color = if (ui.potenciaBoa) Verde else Texto)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { vm.mudarPotencia(-1) }) { Text("−", style = MaterialTheme.typography.titleLarge, color = Texto) }
-                    Text("${ui.potencia} dBm", color = Texto)
-                    TextButton(onClick = { vm.mudarPotencia(1) }) { Text("+", style = MaterialTheme.typography.titleLarge, color = Texto) }
-                    if (!ui.ajustando) TextButton(onClick = { vm.ligarAjuste() }) { Text("Automático", color = Verde) }
-                }
-                BotaoGrande(if (lendo) "Parar pistola" else "Ligar pistola", onClick = { RfidReader.gatilho(!lendo) }, contorno = true)
-                BotaoGrande("Começar o mapa", onClick = { vm.comecarVarredura() }, cor = Verde)
+                Text("Fique a 1 metro, aponte pra arara e comece. Depois só gire o punho, devagar, ida e volta, sem sair do lugar.", color = Texto)
+                BotaoGrande("Começar o mapa", onClick = { vm.comecar() }, cor = Verde)
             }
-        } else {
-            Resultado(ui, escolhido)
-            RodapeLeitura(
-                lendo = lendo,
-                habilitado = true,
-                aoZerar = { vm.limpar() },
-                aoLer = { RfidReader.gatilho(!lendo) },
-                zerarHabilitado = ui.leituras > 0,
-                conteudoExtra = {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { vm.voltarProAjuste() }) { Text("Ajustar potência", color = Texto) }
-                        TextButton(enabled = ui.leituras > 0, onClick = { vm.exportar(contexto)?.let { compartilhar(contexto, it) } }) { Text("Enviar dados", color = Texto) }
-                    }
-                },
-            )
+            return@Column
         }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { vm.imager.trocarLuz() }) { Text(if (img.luz) "Luz ligada" else "Luz apagada", color = Texto) }
+            TextButton(onClick = { vm.moverCalor(1) }) { Text("Calor ↑", color = Texto) }
+            TextButton(onClick = { vm.moverCalor(-1) }) { Text("Calor ↓", color = Texto) }
+            TextButton(onClick = { vm.mudarPotencia(-1) }) { Text("Potência −", color = Texto) }
+            TextButton(onClick = { vm.mudarPotencia(1) }) { Text("Potência +", color = Texto) }
+            if (!ui.ajustando) TextButton(onClick = { vm.ligarAjuste() }) { Text("Potência automática", color = Verde) }
+        }
+        Resultado(ui, escolhido)
+        RodapeLeitura(
+            lendo = ui.lendo,
+            habilitado = true,
+            aoZerar = { vm.limpar() },
+            aoLer = { if (ui.lendo) vm.parar() else vm.comecar() },
+            zerarHabilitado = ui.leituras > 0,
+            conteudoExtra = {
+                // Vale mesmo sem leitura: o arquivo leva as respostas do leitor de cima.
+                TextButton(onClick = { vm.exportar(contexto)?.let { compartilhar(contexto, it) } }) { Text("Enviar dados", color = Texto) }
+            },
+        )
     }
 }
 
@@ -173,14 +159,14 @@ private fun Resultado(ui: MapaUi, modelo: String?) {
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (ui.leituras == 0) {
-            Text("Varra a arara devagar, ida e volta, passando um pouco das bordas. Só gire o punho: não saia do lugar.", color = TextoFraco)
+            Text("Varra devagar, ida e volta, passando um pouco das bordas. Só gire o punho.", color = TextoFraco)
             return@Column
         }
-        val contagem = ui.pecas.filter { modelo == null || it.modelo == modelo }.groupingBy { it.tamanho }.eachCount()
+        val contagem = ui.pecas.filter { it.firme && (modelo == null || it.modelo == modelo) }.groupingBy { it.tamanho }.eachCount()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ordenarTamanhos(contagem.keys).forEach { t -> Text("$t ${contagem[t]}", color = corDoTamanho(t), style = MaterialTheme.typography.titleSmall) }
         }
-        Text("${ui.pecas.size} de ${ui.etiquetas} etiquetas localizadas · ${ui.leituras} leituras", color = TextoFraco, style = MaterialTheme.typography.bodySmall)
+        Text("${ui.pecas.count { it.firme }} de ${ui.etiquetas} etiquetas localizadas", color = TextoFraco, style = MaterialTheme.typography.bodySmall)
         ui.fora.filter { modelo == null || it.modelo == modelo }.forEachIndexed { i, f ->
             Text("${i + 1}. ${f.epcs.size} ${f.modelo} ${f.tamanho} no lugar do ${f.dentroDe}", color = Vermelho, style = MaterialTheme.typography.titleSmall)
         }
@@ -213,6 +199,13 @@ private fun Mapa(ui: MapaUi, modelo: String?, inteira: Boolean) {
         val meio = Offset(size.width / 2, size.height / 2)
         fun ponto(x: Double, y: Double) = Offset(meio.x + ((x - centroX) * escala).toFloat(), meio.y - ((y - centroY) * escala).toFloat())
 
+        // Grade de 10 em 10 graus: sem imagem, é ela que mostra a tela andando com a pistola.
+        val linha = Color.White.copy(alpha = 0.16f)
+        for (g in -18..18) {
+            val v = ponto(g * 10.0, g * 10.0)
+            drawLine(linha, Offset(v.x, 0f), Offset(v.x, size.height))
+            drawLine(linha, Offset(0f, v.y), Offset(size.width, v.y))
+        }
         imagens.forEach { (p, img) ->
             val deitada = p.imagem.width >= p.imagem.height
             val w = ((if (deitada) VISAO_MAIOR else VISAO_MENOR) * escala).roundToInt()
@@ -228,8 +221,14 @@ private fun Mapa(ui: MapaUi, modelo: String?, inteira: Boolean) {
         ui.pecas.filter { modelo == null || it.modelo == modelo }.forEach { p ->
             val c = ponto(p.x, p.y + sobe)
             val cor = corDoTamanho(p.tamanho)
-            drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = 0.34f), cor.copy(alpha = 0f)), c, raio), raio, c)
-            drawCircle(cor, 2.dp.toPx(), c)
+            drawCircle(Brush.radialGradient(listOf(cor.copy(alpha = if (p.firme) 0.34f else 0.12f), cor.copy(alpha = 0f)), c, raio), raio, c)
+        }
+        // Pontos sólidos por cima de TODAS as manchas: mancha vermelha sobre verde se mistura e parece o amarelo do GG.
+        ui.pecas.filter { modelo == null || it.modelo == modelo }.forEach { p ->
+            val c = ponto(p.x, p.y + sobe)
+            val r = (if (p.firme) 4.5f else 2.5f).dp.toPx()
+            drawCircle(Color.Black.copy(alpha = 0.7f), r + 1.dp.toPx(), c)
+            drawCircle(corDoTamanho(p.tamanho), r, c)
         }
         val tinta = Paint().apply {
             color = Color.White.toArgb()

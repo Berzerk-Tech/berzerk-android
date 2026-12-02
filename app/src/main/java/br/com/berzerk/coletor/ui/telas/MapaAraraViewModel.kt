@@ -20,6 +20,7 @@ import br.com.berzerk.coletor.data.acharForaDoLugar
 import br.com.berzerk.coletor.data.apontarDaMatriz
 import br.com.berzerk.coletor.data.centrosPorTamanho
 import br.com.berzerk.coletor.data.curvaturaDaAntena
+import br.com.berzerk.coletor.data.palpiteDaEtiqueta
 import br.com.berzerk.coletor.data.parseNomeItag
 import br.com.berzerk.coletor.data.posicaoDaEtiqueta
 import br.com.berzerk.coletor.data.proximaPotencia
@@ -44,15 +45,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 
+private const val POTENCIA_BASE = 20
+
 /** Uma imagem do leitor, no lugar pra onde ele apontava (graus). */
 class PedacoMapa(val imagem: Bitmap, val x: Double, val y: Double, val tombo: Double)
 
 data class MapaUi(
-    /** `false` = achando a potência; `true` = potência travada, montando o mapa. */
-    val varrendo: Boolean = false,
-    val potencia: Int = 20,
+    /** Apertou "Começar o mapa" (ou o gatilho): câmera e leitura ligadas. */
+    val iniciado: Boolean = false,
+    val lendo: Boolean = false,
+    val potencia: Int = POTENCIA_BASE,
     val ajustando: Boolean = true,
-    val potenciaBoa: Boolean = false,
     val etiquetas: Int = 0,
     val leituras: Int = 0,
     val pecas: List<PecaMapa> = emptyList(),
@@ -94,6 +97,8 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
     private var total = 0
     private var mudou = false
     private var geracao = 0
+    private var rodadas = 0
+    private var trocando = false
 
     init {
         // O de JOGO não usa bússola: a arara é de metal e puxa o norte. Só interessa o giro relativo.
@@ -110,6 +115,7 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         viewModelScope.launch { while (isActive) { delay(60); moverCursor() } }
         viewModelScope.launch { while (isActive) { delay(800); if (mudou) { mudou = false; calcular() } } }
         viewModelScope.launch { while (isActive) { delay(1_500); ajustarPotencia() } }
+        viewModelScope.launch { while (isActive) { delay(500); manterLendo() } }
     }
 
     private fun prepararLeitor() {
@@ -162,15 +168,28 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
 
     // ---- leitura ----
 
+    /** O leitor pode ainda estar conectando (ou ter caído) quando se pede pra ler: insiste. O gatilho também começa o mapa. */
+    private fun manterLendo() {
+        if (trocando) return
+        val estado = RfidReader.estado.value
+        val ui = _ui.value
+        if (estado is RfidEstado.Lendo && !ui.lendo) { comecar(); return }
+        if (!ui.lendo) return
+        if (estado is RfidEstado.Desligado) RfidReader.iniciar(Graph.appContext)
+        if (estado is RfidEstado.Pronto) RfidReader.comecar()
+    }
+
     private fun aoLer(l: Leitura) {
-        if (!_ui.value.varrendo) { picos[l.epc] = maxOf(picos[l.epc] ?: -200, l.rssi); return }
+        if (!_ui.value.iniciado) return
+        picos[l.epc] = maxOf(picos[l.epc] ?: -200, l.rssi)
         val idade = (System.currentTimeMillis() - l.em).coerceAtLeast(0)
         val m = apontarEm(SystemClock.elapsedRealtime() - idade - ATRASO_LEITOR_MS)?.mira ?: return
         val lista = series.getOrPut(l.epc) { mutableListOf() }
         total++
         if (lista.size >= MAX_AMOSTRAS) return
-        lista += AmostraMapa(m.x, m.y, l.rssi)
-        bruto.append(l.em).append(';').append(l.epc).append(';').append(l.rssi).append(';').append(m.x).append(';').append(m.y).append('\n')
+        // Desconta a potência: se ela mudar no meio, o sinal segue comparável.
+        lista += AmostraMapa(m.x, m.y, l.rssi - (_ui.value.potencia - POTENCIA_BASE))
+        bruto.append(l.em).append(';').append(l.epc).append(';').append(l.rssi).append(';').append(m.x).append(';').append(m.y).append(';').append(_ui.value.potencia).append('\n')
         mudou = true
     }
 
@@ -191,58 +210,68 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
             val k = curvaturaDaAntena(copia.values)
             val p = copia.mapNotNull { (epc, a) ->
                 val (modelo, tamanho) = nomes[epc] ?: ("Sem cadastro" to "?")
-                posicaoDaEtiqueta(a, k)?.let { PecaMapa(epc, modelo, tamanho, it.x, it.y, a.size) }
+                (posicaoDaEtiqueta(a, k) ?: palpiteDaEtiqueta(a))?.let { PecaMapa(epc, modelo, tamanho, it.x, it.y, a.size) }
             }
-            Triple(p, acharForaDoLugar(p), tamanhosSemSeparacao(centrosPorTamanho(p)))
+            val firmes = p.filter { it.firme }
+            Triple(p, acharForaDoLugar(firmes), tamanhosSemSeparacao(centrosPorTamanho(firmes)))
         }
         if (minha != geracao) return
         _ui.update { it.copy(etiquetas = copia.size, leituras = total, pecas = pecas, fora = fora, colados = colados) }
     }
 
-    /** Antes da varredura, com a pistola ligada: para, muda a potência e volta a ler, até o sinal ficar bom. */
+    /** Nos primeiros segundos: para, muda a potência e volta a ler, até o sinal ficar bom. Depois trava. */
     private suspend fun ajustarPotencia() {
         val ui = _ui.value
-        if (ui.varrendo) return
+        if (!ui.ajustando || !ui.lendo || trocando || RfidReader.estado.value !is RfidEstado.Lendo) return
         val janela = picos.values.toList()
         picos.clear()
-        _ui.update { it.copy(etiquetas = janela.size) }
-        if (!ui.ajustando || RfidReader.estado.value !is RfidEstado.Lendo) return
         val nova = proximaPotencia(ui.potencia, janela, RfidReader.potenciaMax.value)
-        _ui.update { it.copy(potencia = nova, potenciaBoa = nova == ui.potencia && janela.size >= 5) }
-        if (nova != ui.potencia) trocarPotencia(nova)
+        if (nova != ui.potencia && rodadas++ < MAX_RODADAS) trocarPotencia(nova) else _ui.update { it.copy(ajustando = false) }
     }
 
     private suspend fun trocarPotencia(dbm: Int) {
-        val lia = RfidReader.estado.value is RfidEstado.Lendo
-        RfidReader.parar()
-        delay(250)
-        RfidReader.setPotencia(dbm)
-        delay(150)
-        picos.clear()
-        if (lia) RfidReader.comecar()
+        trocando = true
+        try {
+            RfidReader.parar()
+            delay(250)
+            RfidReader.setPotencia(dbm)
+            _ui.update { it.copy(potencia = dbm) }
+            delay(150)
+            picos.clear()
+        } finally {
+            trocando = false
+        }
+        if (_ui.value.lendo) RfidReader.comecar()
     }
 
     // ---- ações da tela ----
 
+    /** Um toque liga tudo: imagem do leitor de cima + leitura das etiquetas. */
+    fun comecar() {
+        if (!_ui.value.iniciado) limpar()
+        _ui.update { it.copy(iniciado = true, lendo = true) }
+        imager.ligar()
+        Graph.registrarAtividade()
+        RfidReader.iniciar(Graph.appContext)
+        RfidReader.comecar()
+    }
+
+    fun parar() {
+        _ui.update { it.copy(lendo = false) }
+        RfidReader.gatilho(false)
+        imager.parar()
+    }
+
     fun mudarPotencia(delta: Int) {
+        if (trocando) return
         val nova = (_ui.value.potencia + delta).coerceIn(POTENCIA_MAPA_MIN, RfidReader.potenciaMax.value.coerceAtLeast(POTENCIA_MAPA_MIN))
-        _ui.update { it.copy(potencia = nova, ajustando = false, potenciaBoa = false) }
+        _ui.update { it.copy(ajustando = false) }
         viewModelScope.launch { trocarPotencia(nova) }
     }
 
-    fun ligarAjuste() = _ui.update { it.copy(ajustando = true, potenciaBoa = false) }
-
-    /** Trava a potência e começa o mapa do zero, com a frente atual no meio. */
-    fun comecarVarredura() {
-        limpar()
-        _ui.update { it.copy(varrendo = true) }
-        if (RfidReader.estado.value !is RfidEstado.Lendo) RfidReader.gatilho(true)
-    }
-
-    fun voltarProAjuste() {
-        RfidReader.parar()
-        limpar()
-        _ui.update { it.copy(varrendo = false, potenciaBoa = false) }
+    fun ligarAjuste() {
+        rodadas = 0
+        _ui.update { it.copy(ajustando = true) }
     }
 
     fun moverCalor(graus: Int) = _ui.update { it.copy(subirCalor = (it.subirCalor + graus).coerceIn(-30, 30)) }
@@ -265,7 +294,8 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         val img = imager.estado.value
         arquivo.bufferedWriter().use { w ->
             w.write("# potencia=${_ui.value.potencia} sensor=${_ui.value.sensor} datawedge=${img.versao} modo=${img.modo} quadros=${img.quadros} resposta=${img.resposta} subirCalor=${_ui.value.subirCalor}\n")
-            w.write("quando;epc;rssi;x;y;modelo;tamanho\n")
+            w.write("# leitor de cima: ${img.historico.joinToString(" | ") { it.replace('\n', ' ') }}\n")
+            w.write("quando;epc;rssi;x;y;potencia;modelo;tamanho\n")
             bruto.lineSequence().filter { it.isNotEmpty() }.forEach { linha ->
                 val n = rotulos[linha.split(';')[1]]
                 w.write("$linha;${n?.first.orEmpty()};${n?.second.orEmpty()}\n")
@@ -287,5 +317,6 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         const val ATRASO_IMAGEM_MS = 120L
         const val MAX_AMOSTRAS = 600
         const val MAX_PEDACOS = 40
+        const val MAX_RODADAS = 8
     }
 }

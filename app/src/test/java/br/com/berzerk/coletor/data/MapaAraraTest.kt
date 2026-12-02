@@ -116,6 +116,13 @@ class MapaAraraTest {
         assertNull(modoDoImager("8.2.709"))
     }
 
+    @Test fun primeiraLeituraJaViraPontoMasNaoEFirme() {
+        assertEquals(Mira(3.0, 4.0), palpiteDaEtiqueta(listOf(AmostraMapa(0.0, 0.0, -70), AmostraMapa(3.0, 4.0, -50))))
+        assertNull(palpiteDaEtiqueta(emptyList()))
+        assertTrue(!PecaMapa("A", "Leg Day", "G", 0.0, 0.0, MAPA_MIN_LEITURAS - 1).firme)
+        assertTrue(PecaMapa("A", "Leg Day", "G", 0.0, 0.0, MAPA_MIN_LEITURAS).firme)
+    }
+
     @Test fun potenciaSobeDesceEPara() {
         assertEquals(23, proximaPotencia(20, emptyList(), 30))
         assertEquals(18, proximaPotencia(20, List(20) { -40 }, 30))
