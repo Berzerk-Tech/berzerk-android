@@ -23,6 +23,12 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
+    <!-- Imagem do leitor de código de barras (TC22), entregue pelo DataWedge: mapa da arara. -->
+    <uses-permission android:name="com.symbol.datawedge.permission.contentprovider" />
+    <queries>
+        <package android:name="com.symbol.datawedge" />
+    </queries>
+
     <application
         android:name=".BerzerkApp"
         android:allowBackup="false"
