@@ -87,6 +87,22 @@ interface NexusApi {
     @GET("revisao-rfid/sessoes/{sessaoId}/inventario")
     suspend fun inventarioSessao(@Path("sessaoId") sessaoId: String): InventarioSessaoDto
 
+    // --- Gaiola por RFID (revisao-rfid:operate): leitura livre da arara → pedidos e fechamento (romaneio) ---
+    @POST("revisao-rfid/gaiola/conferir")
+    suspend fun gaiolaConferir(@Body body: GaiolaConferirBody): GaiolaConferirResposta
+
+    @GET("revisao-rfid/gaiola/pedidos/{id}")
+    suspend fun gaiolaPedido(@Path("id") id: String): GaiolaPedidoDetalheDto
+
+    @POST("revisao-rfid/gaiola/salvar")
+    suspend fun gaiolaSalvar(@Body body: GaiolaSalvarBody): GaiolaFechamentoDto
+
+    @GET("revisao-rfid/gaiola/fechamentos")
+    suspend fun gaiolaFechamentos(): GaiolaFechamentosResposta
+
+    @GET("revisao-rfid/gaiola/fechamentos/{id}")
+    suspend fun gaiolaFechamento(@Path("id") id: String): GaiolaFechamentoDto
+
     // --- estoque da loja × picking × RFID (Revisão por modelo; substituir exige loja:manage) ---
     @POST("revisao-rfid/estoque-loja/consultar")
     suspend fun consultarEstoqueLoja(@Body body: ConsultaEstoqueLojaBody): EstoqueLojaDto

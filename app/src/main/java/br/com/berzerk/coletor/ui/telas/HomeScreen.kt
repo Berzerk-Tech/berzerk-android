@@ -79,7 +79,7 @@ object MeCache {
 }
 
 @Composable
-fun HomeScreen(irRecebimento: () -> Unit, irRevisao: () -> Unit, irInventario: () -> Unit, irImpressao: () -> Unit, irConfig: () -> Unit) {
+fun HomeScreen(irRecebimento: () -> Unit, irRevisao: () -> Unit, irInventario: () -> Unit, irImpressao: () -> Unit, irConfig: () -> Unit, irGaiola: () -> Unit = {}) {
     val contexto = LocalContext.current
     val sessao by Graph.auth.sessao.collectAsState()
     val rfid by RfidReader.estado.collectAsState()
@@ -152,6 +152,7 @@ fun HomeScreen(irRecebimento: () -> Unit, irRevisao: () -> Unit, irInventario: (
             MenuItem("02", "Pastas", descPastas, habilitado = true, onClick = irInventario)
             MenuItem("03", "Recebimento", "Conferir lotes no galpão e confirmar no Nexus", habilitado = podeConferir != false, onClick = irRecebimento)
             MenuItem("04", "Impressão", "Etiquetas por produto e tamanho", habilitado = true, onClick = irImpressao)
+            MenuItem("05", "Gaiola", "Leitura livre da arara: quantos e quais pedidos estão ali, e o fechamento pra transportadora", habilitado = true, onClick = irGaiola)
             Spacer(Modifier.height(4.dp))
             BotaoGrande(
                 "Trocar operador",

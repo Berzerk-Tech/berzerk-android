@@ -477,3 +477,73 @@ data class SubstituicaoHistoricoDto(
 
 @Serializable
 data class HistoricoEstoqueLojaDto(val itens: List<SubstituicaoHistoricoDto> = emptyList())
+
+// --- Gaiola por RFID (Nexus `revisao-rfid/gaiola/*`, docs/revisao-rfid.md "Gaiola por RFID") ---
+
+@Serializable
+data class GaiolaConferirBody(val epcs: List<String>)
+
+@Serializable
+data class GaiolaPedidoDto(
+    val id: String = "",
+    val numero: String? = null,
+    val tinyAccount: String = "",
+    val clienteNome: String? = null,
+    /** `awaiting_pickup`/`shipped` = normal; outro status o app destaca. */
+    val status: String = "",
+    val trackingNumber: String? = null,
+    val tagsTotal: Int = 0,
+    val tagsLidas: Int = 0,
+)
+
+@Serializable
+data class GaiolaConferirResposta(
+    val totalEpcs: Int = 0,
+    val epcsSemPedido: Int = 0,
+    val pedidos: List<GaiolaPedidoDto> = emptyList(),
+)
+
+@Serializable
+data class GaiolaItemDto(val nome: String? = null, val tamanho: String? = null, val ean: String? = null, val quantidade: Int = 0)
+
+@Serializable
+data class GaiolaPedidoDetalheDto(
+    val id: String = "",
+    val numero: String? = null,
+    val tinyAccount: String = "",
+    val clienteNome: String? = null,
+    val status: String = "",
+    val trackingNumber: String? = null,
+    val tagsTotal: Int = 0,
+    val tagsLidas: Int = 0,
+    val separatedAt: String? = null,
+    val shippedAt: String? = null,
+    val itens: List<GaiolaItemDto> = emptyList(),
+)
+
+@Serializable
+data class GaiolaSalvarBody(val epcs: List<String>, val nome: String, val observacao: String? = null)
+
+@Serializable
+data class GaiolaFechamentoPedidoDto(
+    val orderId: String? = null,
+    val numero: String? = null,
+    val tinyAccount: String = "",
+    val clienteNome: String? = null,
+    val trackingNumber: String? = null,
+)
+
+@Serializable
+data class GaiolaFechamentoDto(
+    val id: String = "",
+    val manifestNumber: Int = 0,
+    val nome: String = "",
+    val orderCount: Int = 0,
+    val closedAt: String = "",
+    val closedByName: String? = null,
+    val observacao: String? = null,
+    val pedidos: List<GaiolaFechamentoPedidoDto> = emptyList(),
+)
+
+@Serializable
+data class GaiolaFechamentosResposta(val fechamentos: List<GaiolaFechamentoDto> = emptyList())
