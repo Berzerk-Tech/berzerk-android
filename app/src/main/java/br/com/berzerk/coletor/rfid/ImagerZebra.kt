@@ -28,8 +28,8 @@ import java.io.ByteArrayOutputStream
 enum class ModoImager(val workflow: String, val rotulo: String) {
     /** Quadros seguidos (DataWedge 15.0.52+). */
     FLUXO("imager_frames_streaming", "ao vivo"),
-    /** Uma foto por disparo (DataWedge 11.2+). */
-    FOTO("free_form_capture", "foto por disparo"),
+    /** O vídeo existe, mas só na tela do próprio DataWedge (11.2+): ela fica aberta e o calor vai por cima. */
+    VISOR("free_form_capture", "na tela do DataWedge"),
 }
 
 data class EstadoImager(
@@ -64,7 +64,7 @@ fun brilhoParaArgb(dados: ByteArray, largura: Int, altura: Int, stride: Int, pas
 /** Escolhe o modo pela versão do DataWedge; `null` = não tem imagem do leitor. */
 fun modoDoImager(versaoDataWedge: String): ModoImager? = when {
     compararSemver(versaoDataWedge, "15.0.52") >= 0 -> ModoImager.FLUXO
-    compararSemver(versaoDataWedge, "11.2.0") >= 0 -> ModoImager.FOTO
+    compararSemver(versaoDataWedge, "11.2.0") >= 0 -> ModoImager.VISOR
     else -> null
 }
 
@@ -81,7 +81,15 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
     private var capturando = false
     private var ocupado = false
     private var ultimoPedido = 0L
-    private var tentativa = 0
+    private var tentativas = 0
+    private var reabrirEm = 0L
+
+    /** A tela do DataWedge está aberta por cima do app. */
+    var visorAberto = false; private set
+    /** `false` = falta a permissão de desenhar por cima: abrir a câmera só taparia o mapa. */
+    var podeAbrirVisor: () -> Boolean = { false }
+    /** Acabamos de mandar abrir: se o app for coberto agora, é pela câmera. */
+    val esperandoVisor get() = _estado.value.querendo && _estado.value.modo == ModoImager.VISOR && SystemClock.elapsedRealtime() - ultimoInicio < 5_000
     private var ultimoInicio = 0L
 
     private val receptor = object : BroadcastReceiver() {
@@ -127,10 +135,24 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
         registrado = false
     }
 
-    /** Liga a imagem. Se o DataWedge ainda não respondeu, liga assim que ele responder. */
+    /** Liga a imagem. Se o DataWedge ainda não respondeu, o [vigiar] liga assim que ele responder. */
     fun ligar() {
+        tentativas = 0
         _estado.update { it.copy(querendo = true) }
-        if (_estado.value.modo != null) disparar("START_SCANNING")
+    }
+
+    /** O app foi coberto pela tela do DataWedge. */
+    fun visorAbriu() {
+        visorAberto = true
+        tentativas = 0
+        dizer("câmera aberta")
+    }
+
+    /** O app voltou a aparecer: a sessão da câmera acabou (no máximo 60 s). Reabre se ainda quer. */
+    fun visorFechou() {
+        visorAberto = false
+        capturando = false
+        reabrirEm = SystemClock.elapsedRealtime() + 500
     }
 
     private fun disparar(valor: String) {
@@ -151,7 +173,7 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
 
     /**
      * Fluxo: a sessão dura no máximo 60 s e um pedido de quadro pode se perder, então religa e pede de novo.
-     * Foto: o primeiro disparo abre o visor e o seguinte fotografa; repetindo, vira uma foto atrás da outra.
+     * Visor: UM disparo abre e deixa aberto. Disparar com ele aberto fotografa e FECHA (era o abre-e-fecha da 0.3.35).
      */
     private fun vigiar() {
         val e = _estado.value
@@ -162,8 +184,11 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
                 if (!capturando && agora - ultimoInicio > 2_500) disparar("START_SCANNING")
                 if (capturando && agora - ultimoPedido > 900) pedirQuadro()
             }
-            // Sem documentação de qual valor fotografa: alterna os dois.
-            ModoImager.FOTO -> if (agora - ultimoInicio > 1_200) disparar(if (capturando && tentativa++ % 2 == 1) "TOGGLE_SCANNING" else "START_SCANNING")
+            ModoImager.VISOR -> {
+                if (visorAberto || agora < reabrirEm || agora - ultimoInicio < 4_000) return
+                if (!podeAbrirVisor()) { if (!e.resposta.startsWith("falta")) dizer("falta liberar \"aparecer sobre outros apps\""); return }
+                if (tentativas++ < 4) disparar("START_SCANNING") else { _estado.update { it.copy(querendo = false) }; dizer("a tela da câmera não abriu") }
+            }
             null -> Unit
         }
     }
@@ -189,8 +214,8 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
         // O aparelho disse que não faz fluxo: cai pra foto por disparo.
         if (codigo.contains("FEATURE_NOT_SUPPORTED") && _estado.value.modo == ModoImager.FLUXO) {
             capturando = false
-            _estado.update { it.copy(modo = ModoImager.FOTO) }
-            configurar(ModoImager.FOTO)
+            _estado.update { it.copy(modo = ModoImager.VISOR) }
+            configurar(ModoImager.VISOR)
         }
     }
 
@@ -271,7 +296,7 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
         val luz = if (_estado.value.luz) "on" else "off"
         val modulo = when (modo) {
             ModoImager.FLUXO -> modulo("ImagerModule", "session_timeout" to "60000", "illumination" to luz, "aim_mode" to "off", "viewfinder_enablement" to "2", "image_capture_mode" to "1")
-            ModoImager.FOTO -> modulo("BarcodeTrackerModule", "session_timeout" to "20000", "illumination" to luz, "decode_and_highlight_barcodes" to "1")
+            ModoImager.VISOR -> modulo("BarcodeTrackerModule", "session_timeout" to "60000", "illumination" to luz, "decode_and_highlight_barcodes" to "1")
         }
         val fluxo = textos("workflow_name" to modo.workflow, "workflow_input_source" to "1").apply { putParcelableArrayList("workflow_params", arrayListOf(modulo)) }
         val entrada = textos(

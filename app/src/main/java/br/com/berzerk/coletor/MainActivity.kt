@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
 
     /** App foi pro fundo (home, outro app, tela apagada): a leitura não pode continuar sem ninguém vendo. */
     override fun onStop() {
-        RfidReader.parar()
+        if (!RfidReader.seguirCoberto) RfidReader.parar()
         super.onStop()
     }
 

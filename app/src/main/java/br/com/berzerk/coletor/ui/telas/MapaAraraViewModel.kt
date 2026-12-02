@@ -1,6 +1,7 @@
 package br.com.berzerk.coletor.ui.telas
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -9,6 +10,7 @@ import android.hardware.SensorManager
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import br.com.berzerk.coletor.MainActivity
 import br.com.berzerk.coletor.core.Graph
 import br.com.berzerk.coletor.data.AmostraMapa
 import br.com.berzerk.coletor.data.Apontar
@@ -67,6 +69,8 @@ data class MapaUi(
     val cursor: Mira = Mira(0.0, 0.0),
     /** Empurra o calor pra cima/baixo (graus): a antena fica abaixo do leitor de cima. */
     val subirCalor: Int = 0,
+    /** Só este modelo no mapa; `null` = todos. */
+    val modelo: String? = null,
     val sensor: String? = null,
     val aviso: String? = null,
 )
@@ -81,6 +85,10 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
     private val _ui = MutableStateFlow(MapaUi())
     val ui: StateFlow<MapaUi> = _ui
     val imager = ImagerZebra(Graph.appContext, viewModelScope, ::aoQuadro)
+
+    private val sobreCamera = CalorSobreCamera(Graph.appContext, aoParar = ::pararPelaCamera, aoMoverCalor = ::moverCalor)
+    val podeDesenharPorCima get() = sobreCamera.permitido
+    private var cobertoDesde = 0L
 
     private class Giro(val em: Long, val matriz: FloatArray)
 
@@ -110,7 +118,10 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
             _ui.update { it.copy(sensor = if (s.type == Sensor.TYPE_GAME_ROTATION_VECTOR) "giroscópio" else "bússola") }
         }
         prepararLeitor()
+        imager.podeAbrirVisor = { sobreCamera.permitido }
         imager.iniciar()
+        viewModelScope.launch { ui.collect { sobreCamera.atualizar(it) } }
+        viewModelScope.launch { while (isActive) { delay(1_000); vigiarCobertura() } }
         viewModelScope.launch { RfidReader.leituras.collect { aoLer(it) } }
         viewModelScope.launch { while (isActive) { delay(60); moverCursor() } }
         viewModelScope.launch { while (isActive) { delay(800); if (mudou) { mudou = false; calcular() } } }
@@ -244,6 +255,49 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         if (_ui.value.lendo) RfidReader.comecar()
     }
 
+    // ---- câmera do DataWedge por cima do app ----
+
+    /** A tela do app saiu da frente: ou a câmera abriu (segue lendo, calor por cima) ou o operador saiu (para tudo). */
+    fun saiuDaFrente() {
+        if (!_ui.value.lendo) return
+        if (imager.esperandoVisor && sobreCamera.permitido) {
+            cobertoDesde = SystemClock.elapsedRealtime()
+            RfidReader.seguirCoberto = true
+            imager.visorAbriu()
+            sobreCamera.mostrar(_ui.value)
+        } else {
+            parar()
+        }
+    }
+
+    fun voltouPraFrente() {
+        RfidReader.seguirCoberto = false
+        sobreCamera.esconder()
+        if (imager.visorAberto) imager.visorFechou()
+    }
+
+    /**
+     * Com a câmera aberta, apertar Home não avisa o app. A sessão da câmera dura 60 s e volta pra cá; se não voltou, é porque
+     * saíram: não deixa bolinha solta na tela nem o leitor ligado sem ninguém vendo.
+     */
+    private fun vigiarCobertura() {
+        if (!sobreCamera.aberta) return
+        if (Graph.sessaoRosto.bloqueada || SystemClock.elapsedRealtime() - cobertoDesde > 75_000) {
+            parar()
+            voltouPraFrente()
+        }
+    }
+
+    private fun pararPelaCamera() {
+        parar()
+        voltouPraFrente()
+        // Traz o mapa de volta por cima da câmera (permitido a quem pode desenhar sobre outros apps).
+        val volta = Intent(Graph.appContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        runCatching { Graph.appContext.startActivity(volta) }
+    }
+
+    fun escolherModelo(m: String?) = _ui.update { it.copy(modelo = m) }
+
     // ---- ações da tela ----
 
     /** Um toque liga tudo: imagem do leitor de cima + leitura das etiquetas. */
@@ -274,7 +328,9 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
         _ui.update { it.copy(ajustando = true) }
     }
 
-    fun moverCalor(graus: Int) = _ui.update { it.copy(subirCalor = (it.subirCalor + graus).coerceIn(-30, 30)) }
+    fun moverCalor(graus: Int) {
+        _ui.update { it.copy(subirCalor = (it.subirCalor + graus).coerceIn(-30, 30)) }
+    }
 
     fun limpar() {
         geracao++
@@ -306,6 +362,8 @@ class MapaAraraViewModel : ViewModel(), SensorEventListener {
 
     override fun onCleared() {
         sensores.unregisterListener(this)
+        RfidReader.seguirCoberto = false
+        sobreCamera.esconder()
         imager.liberar()
         restaurarLeitor()
         super.onCleared()
