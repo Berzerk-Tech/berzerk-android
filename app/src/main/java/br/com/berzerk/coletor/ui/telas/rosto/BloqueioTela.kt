@@ -58,7 +58,7 @@ fun BloqueioTela(dados: DadosSessaoRosto) {
         onDismissRequest = {},
         properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        if (controle.fase is FaseProva.Detectando) {
+        if (controle.emTelaCheia) {
             DetectorDeProvaDeVida(controle, Modifier.fillMaxSize().background(Fundo).systemBarsPadding())
             return@Dialog
         }

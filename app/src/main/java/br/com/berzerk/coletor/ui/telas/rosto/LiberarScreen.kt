@@ -89,7 +89,7 @@ fun LiberarScreen(voltar: () -> Unit) {
         if (!Graph.sessaoRosto.iniciar(resp.comoSessao())) throw IllegalStateException("O Nexus não devolveu a sessão. Tente de novo.")
     }
 
-    if (controle.fase is FaseProva.Detectando) {
+    if (controle.emTelaCheia) {
         DetectorDeProvaDeVida(controle, Modifier.fillMaxSize().background(Fundo).systemBarsPadding())
         return
     }
