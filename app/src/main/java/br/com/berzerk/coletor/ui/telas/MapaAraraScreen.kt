@@ -3,6 +3,8 @@ package br.com.berzerk.coletor.ui.telas
 import android.content.Context
 import android.content.Intent
 import android.graphics.Paint
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,15 +42,20 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import br.com.berzerk.coletor.rfid.ModoImager
 import br.com.berzerk.coletor.rfid.RfidEstado
 import br.com.berzerk.coletor.rfid.RfidReader
+import br.com.berzerk.coletor.ui.comum.AlertDialog
 import br.com.berzerk.coletor.ui.comum.BotaoGrande
 import br.com.berzerk.coletor.ui.comum.Cabecalho
 import br.com.berzerk.coletor.ui.comum.ChipCategoria
@@ -62,18 +70,10 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /** Campo de visão do SE4710 (leitor do TC22), em graus, no lado maior e no menor da imagem. */
-private const val VISAO_MAIOR = 42.0
+const val VISAO_MAIOR = 42.0
 private const val VISAO_MENOR = 28.0
 
-/** Uma cor por tamanho. */
-private fun corDoTamanho(t: String): Color = when (t) {
-    "P", "PP" -> Color(0xFF22E06B)
-    "M" -> Color(0xFF2E9BFF)
-    "G" -> Color(0xFFFF3B30)
-    "GG" -> Color(0xFFFFD60A)
-    "XG" -> Color(0xFFC56BFF)
-    else -> Color(0xFFB8B8C0)
-}
+private fun corDoTamanho(t: String): Color = Color(corArgbDoTamanho(t))
 
 @Composable
 fun MapaAraraScreen(voltar: () -> Unit) {
@@ -82,11 +82,35 @@ fun MapaAraraScreen(voltar: () -> Unit) {
     val img by vm.imager.estado.collectAsState()
     val rfid by RfidReader.estado.collectAsState()
     val contexto = LocalContext.current
-    var modelo by remember { mutableStateOf<String?>(null) }
+    var pedirPermissao by remember { mutableStateOf(false) }
+    val dono = LocalLifecycleOwner.current
+    DisposableEffect(dono) {
+        val olho = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_PAUSE) vm.saiuDaFrente()
+            if (e == Lifecycle.Event.ON_RESUME) vm.voltouPraFrente()
+        }
+        dono.lifecycle.addObserver(olho)
+        onDispose { dono.lifecycle.removeObserver(olho) }
+    }
     var inteira by remember { mutableStateOf(false) }
     val modelos = remember(ui.pecas) { ui.pecas.groupingBy { it.modelo }.eachCount().entries.sortedByDescending { it.value }.map { it.key } }
-    val escolhido = modelo?.takeIf { it in modelos }
+    val escolhido = ui.modelo?.takeIf { it in modelos }
 
+    if (pedirPermissao) {
+        AlertDialog(
+            onDismissRequest = { pedirPermissao = false },
+            title = { Text("Liberar a câmera ao vivo") },
+            text = { Text("Pra desenhar as bolinhas em cima da câmera, o Android pede uma permissão, só na primeira vez. Na próxima tela, ache o Berzerk, ligue \"Permitir sobreposição a outros apps\", volte e comece o mapa.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pedirPermissao = false
+                    val tela = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${contexto.packageName}"))
+                    runCatching { contexto.startActivity(tela) }
+                }) { Text("Liberar", color = Verde) }
+            },
+            dismissButton = { TextButton(onClick = { pedirPermissao = false; vm.comecar() }) { Text("Usar sem câmera", color = Texto) } },
+        )
+    }
     Column(Modifier.fillMaxSize()) {
         Cabecalho(
             titulo = "Mapa da arara",
@@ -97,8 +121,8 @@ fun MapaAraraScreen(voltar: () -> Unit) {
         ui.aviso?.let { Aviso(it, Ambar) }
         if (modelos.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChipCategoria("Todos", escolhido == null) { modelo = null }
-                modelos.take(40).forEach { m -> ChipCategoria(m, escolhido == m) { modelo = m } }
+                ChipCategoria("Todos", escolhido == null) { vm.escolherModelo(null) }
+                modelos.take(40).forEach { m -> ChipCategoria(m, escolhido == m) { vm.escolherModelo(m) } }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black).clipToBounds()) {
@@ -120,7 +144,7 @@ fun MapaAraraScreen(voltar: () -> Unit) {
         if (!ui.iniciado) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Fique a 1 metro, aponte pra arara e comece. Depois só gire o punho, devagar, ida e volta, sem sair do lugar.", color = Texto)
-                BotaoGrande("Começar o mapa", onClick = { vm.comecar() }, cor = Verde)
+                BotaoGrande("Começar o mapa", onClick = { if (precisaPermissao(img.modo, vm)) pedirPermissao = true else vm.comecar() }, cor = Verde)
             }
             return@Column
         }
@@ -137,7 +161,13 @@ fun MapaAraraScreen(voltar: () -> Unit) {
             lendo = ui.lendo,
             habilitado = true,
             aoZerar = { vm.limpar() },
-            aoLer = { if (ui.lendo) vm.parar() else vm.comecar() },
+            aoLer = {
+                when {
+                    ui.lendo -> vm.parar()
+                    precisaPermissao(img.modo, vm) -> pedirPermissao = true
+                    else -> vm.comecar()
+                }
+            },
             zerarHabilitado = ui.leituras > 0,
             conteudoExtra = {
                 // Vale mesmo sem leitura: o arquivo leva as respostas do leitor de cima.
@@ -146,6 +176,9 @@ fun MapaAraraScreen(voltar: () -> Unit) {
         )
     }
 }
+
+/** Sem o vídeo dentro do app, as bolinhas vão por cima da tela do DataWedge, e isso o operador precisa liberar. */
+private fun precisaPermissao(modo: ModoImager?, vm: MapaAraraViewModel) = modo == ModoImager.VISOR && !vm.podeDesenharPorCima
 
 @Composable
 private fun Aviso(texto: String, cor: Color) {

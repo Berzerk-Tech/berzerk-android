@@ -111,8 +111,9 @@ class MapaAraraTest {
     @Test fun modoPelaVersaoDoDataWedge() {
         assertEquals(ModoImager.FLUXO, modoDoImager("15.0.52"))
         assertEquals(ModoImager.FLUXO, modoDoImager("16.1.3"))
-        assertEquals(ModoImager.FOTO, modoDoImager("15.0.21"))
-        assertEquals(ModoImager.FOTO, modoDoImager("11.4.46"))
+        assertEquals(ModoImager.VISOR, modoDoImager("15.0.21"))
+        assertEquals(ModoImager.VISOR, modoDoImager("11.4.46"))
+        assertEquals(ModoImager.VISOR, modoDoImager("13.0.225"))
         assertNull(modoDoImager("8.2.709"))
     }
 

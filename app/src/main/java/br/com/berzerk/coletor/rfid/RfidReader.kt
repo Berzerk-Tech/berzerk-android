@@ -55,6 +55,8 @@ object RfidReader : EventosRfid {
 
     @Volatile private var driver: LeitorRfid? = null
     @Volatile private var gatilhoApertado = false
+    /** Mapa da arara: a câmera do DataWedge cobre o app de propósito e a leitura segue. Em qualquer outro caso, cobriu = para. */
+    @Volatile var seguirCoberto = false
     @Volatile override var potenciaDesejada: Int? = null; private set
     @Volatile override var beepDesejado = true; private set
 
