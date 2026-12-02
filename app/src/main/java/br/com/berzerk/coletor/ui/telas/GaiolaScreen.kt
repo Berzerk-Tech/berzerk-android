@@ -1,6 +1,9 @@
 package br.com.berzerk.coletor.ui.telas
 
+import android.os.SystemClock
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,7 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,11 +46,13 @@ import br.com.berzerk.coletor.api.GaiolaPedidoDto
 import br.com.berzerk.coletor.api.GaiolaSalvarBody
 import br.com.berzerk.coletor.api.mensagemCurta
 import br.com.berzerk.coletor.core.Graph
+import br.com.berzerk.coletor.data.GaiolaAcumulador
 import br.com.berzerk.coletor.rfid.RfidEstado
 import br.com.berzerk.coletor.rfid.RfidReader
 import br.com.berzerk.coletor.ui.comum.AlertDialog
 import br.com.berzerk.coletor.ui.comum.Cabecalho
 import br.com.berzerk.coletor.ui.comum.Cartao
+import br.com.berzerk.coletor.ui.comum.ChipCategoria
 import br.com.berzerk.coletor.ui.comum.Contador
 import br.com.berzerk.coletor.ui.comum.RodapeLeitura
 import br.com.berzerk.coletor.ui.comum.Rotulo
@@ -62,6 +69,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+private enum class FiltroGaiola { TODOS, FALTAM, ALERTA }
 
 /** Status "normais" de um pedido numa gaiola: separado/embalado (`awaiting_pickup`) ou expedido (`shipped`). */
 private val STATUS_OK = setOf("awaiting_pickup", "shipped")
@@ -80,7 +89,10 @@ data class GaiolaUi(
     val unicos: Int = 0,
     val pedidos: List<GaiolaPedidoDto> = emptyList(),
     val epcsSemPedido: Int = 0,
-    val consultando: Boolean = false,
+    /** Etiquetas lidas que o Nexus ainda não respondeu. */
+    val conferindo: Int = 0,
+    /** Pedidos que acabaram de aparecer. */
+    val ultimos: Set<String> = emptySet(),
     val erro: String? = null,
     val salvando: Boolean = false,
     val salvo: GaiolaFechamentoDto? = null,
@@ -88,67 +100,77 @@ data class GaiolaUi(
 )
 
 /**
- * Gaiola por RFID: leitura LIVRE, só em memória (não grava no Room nem manda pra pasta). A cada 2 s, se entrou EPC
- * novo, manda TODOS os EPCs pro Nexus (`gaiola/conferir`), que devolve os pedidos. SALVAR grava o fechamento
- * (romaneio) no Nexus, que recalcula os pedidos do zero.
+ * Gaiola por RFID: leitura LIVRE, só em memória (não grava no Room nem manda pra pasta). Etiqueta nova vai pro Nexus em
+ * lotes pequenos, até [LOTES_JUNTOS] ao mesmo tempo, e o [GaiolaAcumulador] soma as respostas (`gaiola/conferir`). SALVAR
+ * grava o fechamento (romaneio) no Nexus, que recalcula os pedidos do zero.
  */
 class GaiolaViewModel : ViewModel() {
     private val _ui = MutableStateFlow(GaiolaUi())
     val ui: StateFlow<GaiolaUi> = _ui
 
-    private val epcs = LinkedHashSet<String>()
+    private var gaiola = GaiolaAcumulador()
     private var leituras = 0
     private var mudou = false
-    private var geracao = 0
+    private var lotes = 0
+    private var esperarAte = 0L
 
     init {
         viewModelScope.launch {
             RfidReader.leituras.collect { l ->
                 leituras++
-                if (epcs.add(l.epc.uppercase())) mudou = true
-                _ui.update { it.copy(lidas = leituras, unicos = epcs.size) }
+                gaiola.leu(l.epc)
+                mudou = true
             }
         }
-        viewModelScope.launch {
-            while (isActive) {
-                delay(2_000)
-                if (mudou) {
-                    mudou = false
-                    consultar()
-                }
-            }
-        }
+        // O leitor manda centenas de leituras por segundo: a tela se redesenha no máximo 5 vezes.
+        viewModelScope.launch { while (isActive) { delay(200); if (mudou) { mudou = false; mostrar() } } }
+        viewModelScope.launch { while (isActive) { delay(250); enviar() } }
     }
 
-    private suspend fun consultar() {
-        if (epcs.isEmpty()) return
-        val minha = geracao
-        _ui.update { it.copy(consultando = true) }
-        runCatching { Graph.api.gaiolaConferir(GaiolaConferirBody(epcs.toList())) }
-            .onSuccess { r ->
-                if (minha == geracao) _ui.update { it.copy(pedidos = r.pedidos, epcsSemPedido = r.epcsSemPedido, consultando = false, erro = null) }
+    private fun mostrar() = _ui.update {
+        it.copy(lidas = leituras, unicos = gaiola.unicos, pedidos = gaiola.pedidos, epcsSemPedido = gaiola.semPedido, conferindo = gaiola.conferindo, ultimos = gaiola.ultimos)
+    }
+
+    private fun enviar() {
+        if (SystemClock.elapsedRealtime() < esperarAte) return
+        while (lotes < LOTES_JUNTOS) {
+            // Guardada: se zerar no meio, a resposta atrasada cai na gaiola velha e some.
+            val g = gaiola
+            val lote = g.pegarLote(TAMANHO_LOTE)
+            if (lote.isEmpty()) return
+            lotes++
+            viewModelScope.launch {
+                runCatching { Graph.api.gaiolaConferir(GaiolaConferirBody(lote)) }
+                    .onSuccess { r -> g.respondeu(lote, r); if (g === gaiola) _ui.update { it.copy(erro = null) } }
+                    .onFailure { e ->
+                        g.falhou(lote)
+                        if (g === gaiola) {
+                            esperarAte = SystemClock.elapsedRealtime() + 2_000
+                            _ui.update { it.copy(erro = e.mensagemCurta()) }
+                        }
+                    }
+                lotes--
+                mudou = true
             }
-            .onFailure { e ->
-                mudou = true // tenta de novo no próximo ciclo
-                if (minha == geracao) _ui.update { it.copy(consultando = false, erro = e.mensagemCurta()) }
-            }
+        }
     }
 
     fun zerar() {
-        geracao++
-        epcs.clear()
+        gaiola = GaiolaAcumulador()
         leituras = 0
         mudou = false
+        esperarAte = 0
         _ui.value = GaiolaUi()
     }
 
     fun salvar(nome: String, observacao: String) {
+        val epcs = gaiola.epcs
         if (epcs.isEmpty() || _ui.value.salvando) return
         viewModelScope.launch {
             RfidReader.parar()
             _ui.update { it.copy(salvando = true, erroSalvar = null) }
             runCatching {
-                Graph.api.gaiolaSalvar(GaiolaSalvarBody(epcs.toList(), nome.trim(), observacao.trim().takeIf { it.isNotEmpty() }))
+                Graph.api.gaiolaSalvar(GaiolaSalvarBody(epcs, nome.trim(), observacao.trim().takeIf { it.isNotEmpty() }))
             }
                 .onSuccess { f -> _ui.update { it.copy(salvando = false, salvo = f) } }
                 .onFailure { e -> _ui.update { it.copy(salvando = false, erroSalvar = e.mensagemCurta()) } }
@@ -161,6 +183,11 @@ class GaiolaViewModel : ViewModel() {
         RfidReader.parar()
         super.onCleared()
     }
+
+    private companion object {
+        const val TAMANHO_LOTE = 150
+        const val LOTES_JUNTOS = 3
+    }
 }
 
 @Composable
@@ -172,7 +199,19 @@ fun GaiolaScreen(voltar: () -> Unit, irFechamentos: () -> Unit) {
     var pedidoAberto by remember { mutableStateOf<String?>(null) }
     var salvarAberto by remember { mutableStateOf(false) }
     var confirmaZerar by remember { mutableStateOf(false) }
-    val alertas = ui.pedidos.count { it.status !in STATUS_OK }
+    var filtro by remember { mutableStateOf(FiltroGaiola.TODOS) }
+    val alertas = remember(ui.pedidos) { ui.pedidos.count { it.status !in STATUS_OK } }
+    val incompletos = remember(ui.pedidos) { ui.pedidos.count { it.tagsLidas < it.tagsTotal } }
+    val lista = remember(ui.pedidos, filtro) {
+        when (filtro) {
+            FiltroGaiola.TODOS -> ui.pedidos
+            FiltroGaiola.FALTAM -> ui.pedidos.filter { it.tagsLidas < it.tagsTotal }
+            FiltroGaiola.ALERTA -> ui.pedidos.filter { it.status !in STATUS_OK }
+        }
+    }
+    val rolagem = rememberLazyListState()
+    // Pedido novo entra por cima: quem está no topo acompanha; quem rolou pra conferir algo não é puxado.
+    LaunchedEffect(lista.firstOrNull()?.id) { if (rolagem.firstVisibleItemIndex <= ui.ultimos.size + 1) rolagem.scrollToItem(0) }
 
     Column(Modifier.fillMaxSize()) {
         Cabecalho(
@@ -186,6 +225,21 @@ fun GaiolaScreen(voltar: () -> Unit, irFechamentos: () -> Unit) {
             Contador("Peças lidas", ui.unicos, Texto, Modifier.weight(1f))
             Contador("Sem pedido", ui.epcsSemPedido, if (ui.epcsSemPedido > 0) Ambar else TextoFraco, Modifier.weight(1f))
         }
+        Text(
+            when {
+                ui.conferindo > 0 -> "Procurando o pedido de ${formatarInteiro(ui.conferindo)} peças…"
+                ui.unicos == 0 -> " "
+                else -> "Todas as ${formatarInteiro(ui.unicos)} peças conferidas"
+            },
+            color = if (ui.conferindo > 0) Ambar else Verde, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        if (ui.pedidos.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipCategoria("Todos ${ui.pedidos.size}", filtro == FiltroGaiola.TODOS) { filtro = FiltroGaiola.TODOS }
+                ChipCategoria("Faltam peças $incompletos", filtro == FiltroGaiola.FALTAM) { filtro = FiltroGaiola.FALTAM }
+                ChipCategoria("Alerta $alertas", filtro == FiltroGaiola.ALERTA) { filtro = FiltroGaiola.ALERTA }
+            }
+        }
         if (alertas > 0) {
             Text(
                 "$alertas pedido(s) fora do normal (não separado/expedido). Confira antes de entregar.",
@@ -195,16 +249,22 @@ fun GaiolaScreen(voltar: () -> Unit, irFechamentos: () -> Unit) {
         if (ui.erro != null) {
             Text("Nexus: ${ui.erro}", color = Ambar, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (ui.pedidos.isEmpty()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = rolagem, contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (lista.isEmpty()) {
                 item {
                     Text(
-                        if (ui.unicos == 0) "Aperte LER e passe o coletor pela gaiola. Os pedidos aparecem aqui." else if (ui.consultando) "Procurando os pedidos…" else "Nenhuma peça lida é de pedido.",
+                        when {
+                            ui.unicos == 0 -> "Aperte LER e passe o coletor pela gaiola. Os pedidos aparecem aqui."
+                            ui.pedidos.isNotEmpty() -> "Nenhum pedido nesse filtro."
+                            ui.conferindo > 0 -> "Procurando os pedidos…"
+                            else -> "Nenhuma peça lida é de pedido."
+                        },
+                       
                         color = TextoFraco,
                     )
                 }
             }
-            items(ui.pedidos, key = { it.id }) { p -> CartaoPedidoGaiola(p) { pedidoAberto = p.id } }
+            items(lista, key = { it.id }) { p -> CartaoPedidoGaiola(p, novo = lendo && p.id in ui.ultimos) { pedidoAberto = p.id } }
         }
         RodapeLeitura(
             lendo = lendo,
@@ -213,7 +273,8 @@ fun GaiolaScreen(voltar: () -> Unit, irFechamentos: () -> Unit) {
             aoLer = { RfidReader.gatilho(!lendo) },
             zerarHabilitado = ui.unicos > 0 && !ui.salvando,
             aoSalvar = { RfidReader.parar(); salvarAberto = true },
-            salvarHabilitado = ui.pedidos.isNotEmpty() && !ui.salvando,
+            // Espera as últimas peças: o número do diálogo tem que ser o do romaneio.
+            salvarHabilitado = ui.pedidos.isNotEmpty() && ui.conferindo == 0 && !ui.salvando,
             salvando = ui.salvando,
         )
     }
@@ -256,9 +317,9 @@ fun GaiolaScreen(voltar: () -> Unit, irFechamentos: () -> Unit) {
 }
 
 @Composable
-private fun CartaoPedidoGaiola(p: GaiolaPedidoDto, aoTocar: () -> Unit) {
+private fun CartaoPedidoGaiola(p: GaiolaPedidoDto, novo: Boolean, aoTocar: () -> Unit) {
     val ok = p.status in STATUS_OK
-    Cartao(Modifier.fillMaxWidth().clickable(onClick = aoTocar)) {
+    Cartao(Modifier.fillMaxWidth().then(if (novo) Modifier.border(2.dp, Verde, RoundedCornerShape(14.dp)) else Modifier).clickable(onClick = aoTocar)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Pedido ${p.numero ?: "—"} · ${p.tinyAccount}", style = MaterialTheme.typography.titleSmall, color = Texto)
