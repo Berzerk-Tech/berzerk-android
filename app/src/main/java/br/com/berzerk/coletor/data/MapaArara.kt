@@ -19,7 +19,10 @@ data class Mira(val x: Double, val y: Double)
 data class AmostraMapa(val x: Double, val y: Double, val rssi: Int)
 
 /** Uma etiqueta já posicionada (mesmos graus da [Mira]). */
-data class PecaMapa(val epc: String, val modelo: String, val tamanho: String, val x: Double, val y: Double, val leituras: Int)
+data class PecaMapa(val epc: String, val modelo: String, val tamanho: String, val x: Double, val y: Double, val leituras: Int) {
+    /** Já tem leitura bastante pra posição valer; antes disso é só um palpite desenhado fraco. */
+    val firme get() = leituras >= MAPA_MIN_LEITURAS
+}
 
 /** Um bolinho do mesmo modelo e tamanho no meio de outro tamanho. */
 data class ForaDoLugar(val modelo: String, val tamanho: String, val dentroDe: String, val x: Double, val y: Double, val epcs: List<String>)
@@ -133,6 +136,9 @@ fun posicaoDaEtiqueta(amostras: List<AmostraMapa>, k: Double): Mira? {
         y.coerceIn(amostras.minOf { it.y } - 5.0, amostras.maxOf { it.y } + 5.0),
     )
 }
+
+/** Onde desenhar a etiqueta que ainda tem poucas leituras: pra onde o leitor apontava na mais forte. Só indício. */
+fun palpiteDaEtiqueta(amostras: List<AmostraMapa>): Mira? = amostras.maxByOrNull { it.rssi }?.let { Mira(it.x, it.y) }
 
 private fun mediana(v: List<Double>): Double {
     val o = v.sorted()

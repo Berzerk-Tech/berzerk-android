@@ -40,6 +40,8 @@ data class EstadoImager(
     val luz: Boolean = false,
     /** Última resposta do DataWedge, pra mostrar na tela de teste. */
     val resposta: String = "procurando o DataWedge…",
+    /** As últimas respostas, da mais velha pra mais nova: vão no arquivo de "Enviar dados". */
+    val historico: List<String> = emptyList(),
 )
 
 /** [em] = `SystemClock.elapsedRealtime()` de quando o quadro chegou. */
@@ -79,6 +81,7 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
     private var capturando = false
     private var ocupado = false
     private var ultimoPedido = 0L
+    private var tentativa = 0
     private var ultimoInicio = 0L
 
     private val receptor = object : BroadcastReceiver() {
@@ -124,12 +127,15 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
         registrado = false
     }
 
-    /** Liga a imagem. No modo foto, cada chamada é um aperto: abre o visor e, na segunda, fotografa. */
-    fun disparar() {
-        val modo = _estado.value.modo ?: return
-        if (modo == ModoImager.FLUXO) _estado.update { it.copy(querendo = true) }
+    /** Liga a imagem. Se o DataWedge ainda não respondeu, liga assim que ele responder. */
+    fun ligar() {
+        _estado.update { it.copy(querendo = true) }
+        if (_estado.value.modo != null) disparar("START_SCANNING")
+    }
+
+    private fun disparar(valor: String) {
         ultimoInicio = SystemClock.elapsedRealtime()
-        mandar("SOFT_SCAN_TRIGGER", "START_SCANNING")
+        mandar("SOFT_SCAN_TRIGGER", valor)
     }
 
     fun parar() {
@@ -143,13 +149,23 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
         _estado.value.modo?.let { configurar(it) }
     }
 
-    /** Sessão do fluxo dura no máximo 60 s e um pedido de quadro pode se perder: religa e pede de novo. */
+    /**
+     * Fluxo: a sessão dura no máximo 60 s e um pedido de quadro pode se perder, então religa e pede de novo.
+     * Foto: o primeiro disparo abre o visor e o seguinte fotografa; repetindo, vira uma foto atrás da outra.
+     */
     private fun vigiar() {
         val e = _estado.value
-        if (!e.querendo || e.modo != ModoImager.FLUXO) return
+        if (!e.querendo || ocupado) return
         val agora = SystemClock.elapsedRealtime()
-        if (!capturando && agora - ultimoInicio > 2_500) disparar()
-        if (capturando && !ocupado && agora - ultimoPedido > 900) pedirQuadro()
+        when (e.modo) {
+            ModoImager.FLUXO -> {
+                if (!capturando && agora - ultimoInicio > 2_500) disparar("START_SCANNING")
+                if (capturando && agora - ultimoPedido > 900) pedirQuadro()
+            }
+            // Sem documentação de qual valor fotografa: alterna os dois.
+            ModoImager.FOTO -> if (agora - ultimoInicio > 1_200) disparar(if (capturando && tentativa++ % 2 == 1) "TOGGLE_SCANNING" else "START_SCANNING")
+            null -> Unit
+        }
     }
 
     private fun pedirQuadro() {
@@ -173,7 +189,7 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
         // O aparelho disse que não faz fluxo: cai pra foto por disparo.
         if (codigo.contains("FEATURE_NOT_SUPPORTED") && _estado.value.modo == ModoImager.FLUXO) {
             capturando = false
-            _estado.update { it.copy(modo = ModoImager.FOTO, querendo = false) }
+            _estado.update { it.copy(modo = ModoImager.FOTO) }
             configurar(ModoImager.FOTO)
         }
     }
@@ -297,7 +313,7 @@ class ImagerZebra(private val ctx: Context, private val escopo: CoroutineScope, 
 
     private fun mandar(comando: String, valor: Bundle) = ctx.sendBroadcast(intencao(comando).putExtra("com.symbol.datawedge.api.$comando", valor))
 
-    private fun dizer(texto: String) = _estado.update { it.copy(resposta = texto) }
+    private fun dizer(texto: String) = _estado.update { it.copy(resposta = texto, historico = (it.historico + texto).takeLast(30)) }
 
     private companion object {
         const val TAG = "Imager"
