@@ -126,12 +126,18 @@ class ZebraLeitor(private val eventos: EventosRfid) : LeitorRfid, RfidEventsList
                 try {
                     r.connect()
                 } catch (e: OperationFailureException) {
-                    if (e.results != RFIDResults.RFID_BATCHMODE_IN_PROGRESS) throw e
+                    if (e.results == RFIDResults.RFID_READER_REGION_NOT_CONFIGURED) {
+                        // Sled novo (ou resetado de fábrica) vem sem região regulatória e recusa todo
+                        // comando de rádio. A conexão está de pé; é só gravar a região uma vez.
+                        configurarRegiaoBrasil(r)
+                    } else if (e.results != RFIDResults.RFID_BATCHMODE_IN_PROGRESS) throw e
+                    else {
                     // O sled ficou lendo sozinho (batch mode) depois que o app caiu/desconectou no meio
                     // da leitura. A conexão está de pé; é só mandar parar e descartar o que ele guardou.
                     Log.w(TAG, "RFD40 estava lendo sozinho (batch mode); parando")
                     runCatching { r.Actions.Inventory.stop() }.onFailure { Log.w(TAG, "batch stop: ${descrever(it)}") }
                     runCatching { r.Actions.purgeTags() }
+                    }
                 }
             }
             if (liberado) { runCatching { r.disconnect() }; return } // trocaram de leitor no meio da conexão
@@ -152,6 +158,32 @@ class ZebraLeitor(private val eventos: EventosRfid) : LeitorRfid, RfidEventsList
         } finally {
             ocupado = false
         }
+    }
+
+    /**
+     * Grava a região regulatória Brasil (ANATEL) no sled. Fica na memória do RFD40, então só roda
+     * na primeira conexão de cada sled. Nunca escolhe outra região no lugar: se o sled não tiver
+     * Brasil na lista (SKU de outro país), a conexão falha com a lista do que ele aceita.
+     */
+    private fun configurarRegiaoBrasil(r: RFIDReader) {
+        val suportadas = r.ReaderCapabilities.SupportedRegions
+        val regioes = (0 until (suportadas?.length() ?: 0)).mapNotNull { suportadas.getRegionInfo(it) }
+        Log.w(TAG, "RFD40 sem região; suportadas: ${regioes.joinToString { "${it.regionCode}=${it.name}" }}")
+        val brasil = regioes.firstOrNull { it.regionCode.equals("BRA", true) || it.regionCode.equals("BR", true) }
+            ?: regioes.firstOrNull { it.name.orEmpty().contains("bra", ignoreCase = true) }
+            ?: throw IllegalStateException(
+                "sled sem região configurada e sem Brasil na lista (${regioes.joinToString { it.name ?: it.regionCode.orEmpty() }.ifEmpty { "lista vazia" }}). Configure pelo app 123RFID Mobile",
+            )
+        // A lista só traz código/nome; os canais vêm na consulta detalhada.
+        val info = runCatching { r.Config.getRegionInfo(brasil) }.getOrNull() ?: brasil
+        val cfg = r.Config.regulatoryConfig
+        cfg.region = info.regionCode
+        cfg.setIsHoppingOn(info.isHoppingConfigurable)
+        cfg.setEnabledChannels(info.supportedChannels)
+        r.Config.regulatoryConfig = cfg
+        // Potência/perfis de link dependem da região: recarrega o que o SDK leu antes dela existir.
+        runCatching { r.PostConnectReaderUpdate() }.onFailure { Log.w(TAG, "pós-região: ${descrever(it)}") }
+        Log.i(TAG, "RFD40 região gravada: ${info.regionCode} ${info.name} canais=${info.supportedChannels?.size}")
     }
 
     private fun configurar(r: RFIDReader) {
