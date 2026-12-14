@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -370,6 +372,24 @@ class LeituraColetorViewModel(private val alvo: AlvoLeitura) : ViewModel() {
 
     fun fecharLoja() { _loja.value = null }
 
+    // --- Picking (só consulta): mesma chamada da loja, sem substituir nada. O picking não depende da margem. ---
+    private val _picking = MutableStateFlow<LojaUi?>(null)
+    val picking: StateFlow<LojaUi?> = _picking
+
+    fun abrirPicking() = consultarPicking()
+
+    fun fecharPicking() { _picking.value = null }
+
+    fun consultarPicking() {
+        val resumo = _ui.value.resumo ?: return
+        val body = montarConsultaLoja(resumo, _ui.value.lidasPorEan)
+        _picking.value = LojaUi.Carregando
+        viewModelScope.launch {
+            _picking.value = runCatching { Graph.api.consultarEstoqueLoja(body) }
+                .fold({ LojaUi.Pronto(it) }, { LojaUi.Erro(it.mensagemCurta()) })
+        }
+    }
+
     /** Consulta (ou refaz) o estoque da loja. [aviso] aparece no topo da tela pronta (ex.: estoque mudou). */
     fun consultarLoja(aviso: String?) {
         val resumo = _ui.value.resumo ?: return
@@ -543,6 +563,7 @@ fun LeituraColetorScreen(alvo: AlvoLeitura, voltar: () -> Unit, aoAbrirHistorico
     var pastaFechada by remember { mutableStateOf<String?>(null) }
     val pastas by vm.pastas.collectAsState()
     val loja by vm.loja.collectAsState()
+    val picking by vm.picking.collectAsState()
     val envioVivo = ui.estadoEnvio is EstadoEnvio.Enviando || ui.estadoEnvio is EstadoEnvio.SemRede
     val abrirSeletor = { vm.carregarPastas(); seletor = true }
 
@@ -559,6 +580,13 @@ fun LeituraColetorScreen(alvo: AlvoLeitura, voltar: () -> Unit, aoAbrirHistorico
             aoAtualizar = { vm.consultarLoja(null) }, aoSubstituir = vm::substituirLoja, aoFechar = vm::fecharLoja, aoAbrirHistorico = aoAbrirHistorico,
             aoMudarMargem = vm::mudarMargemLoja,
         )
+        return
+    }
+
+    // Picking: consulta só leitura, mesmo esquema da loja (estado do ViewModel, sem rota).
+    val pickingAtual = picking
+    if (pickingAtual != null && resumo != null) {
+        PickingTela(resumo = resumo, estado = pickingAtual, aoAtualizar = vm::consultarPicking, aoFechar = vm::fecharPicking)
         return
     }
 
@@ -665,16 +693,24 @@ fun LeituraColetorScreen(alvo: AlvoLeitura, voltar: () -> Unit, aoAbrirHistorico
             indicador = { IndicadorEnvio(ui.lidas + ui.naoGravadas, ui.enviadas, ui.aSalvar, ui.estadoEnvio, ui.semPasta) },
             conteudoExtra = if (alvo is AlvoLeitura.Modelos && alvo.chaves.size == 1) {
                 {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    val habilitado = !lendo && ui.doModelo > 0 && resumo != null
+                    val corBotao = ButtonDefaults.outlinedButtonColors(contentColor = Texto, disabledContentColor = TextoFraco)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = vm::abrirLoja,
-                            enabled = !lendo && ui.doModelo > 0 && resumo != null,
-                            border = BorderStroke(1.dp, Borda),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Texto, disabledContentColor = TextoFraco),
+                            onClick = vm::abrirPicking, enabled = habilitado, modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, Borda), colors = corBotao, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        ) {
+                            Icon(Icons.Outlined.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("PICKING", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = vm::abrirLoja, enabled = habilitado, modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, Borda), colors = corBotao, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                         ) {
                             Icon(Icons.Outlined.ShoppingBag, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("LOJA", style = MaterialTheme.typography.titleSmall)
+                            Text("LOJA", style = MaterialTheme.typography.titleSmall, maxLines = 1)
                         }
                     }
                 }

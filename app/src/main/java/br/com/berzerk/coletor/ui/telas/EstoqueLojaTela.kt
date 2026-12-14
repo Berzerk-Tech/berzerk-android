@@ -186,7 +186,7 @@ private fun Conteudo(dto: EstoqueLojaDto, aviso: String?, aoMudarMargem: ((Int) 
 }
 
 @Composable
-private fun CartaoLoja(
+internal fun CartaoLoja(
     titulo: String,
     subtitulo: String,
     total: Int,
